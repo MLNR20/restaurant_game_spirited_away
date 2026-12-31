@@ -13,6 +13,7 @@ from PIL import Image, ImageDraw
 from . import scene
 from .camera import OrbitCamera
 from .effects import Effects
+from .guests import Guests
 from .renderer import Renderer, make_texture
 
 INK = (0.20, 0.13, 0.09, 1.0)
@@ -38,6 +39,7 @@ class LanternHouse(ShowBase):
         self.renderer = Renderer(self, builder)
         self.effects = Effects(self.renderer, extras)
         self.orbit = OrbitCamera(self, extras["views"], options.view)
+        self.guests = Guests(self, self.renderer, extras, title_font, body_font, self._panel)
         print(f"Built {builder.triangle_count():,} triangles and {len(builder.lights)} lights "
               f"in {time.perf_counter() - started:.1f} s")
         loading.destroy()
@@ -46,16 +48,20 @@ class LanternHouse(ShowBase):
         self._panel(self.text, 0.05, 0.69, -0.235, -0.04)
         OnscreenText("Lantern House", parent=self.text, pos=(0.09, -0.135), scale=0.078, fg=INK,
                      font=title_font, align=TextNode.A_left)
-        OnscreenText("restaurant design study", parent=self.text, pos=(0.093, -0.198), scale=0.038,
+        OnscreenText("a restaurant for spirits", parent=self.text, pos=(0.093, -0.198), scale=0.038,
                      fg=FADED, font=body_font, align=TextNode.A_left)
 
         self.help = self.a2dBottomLeft.attach_new_node("help")
         keys = ("Drag to orbit  ·  Right-drag to pan  ·  Scroll to zoom  ·  "
                 f"1-{len(extras['views'])} views  ·  Space turntable  ·  H hide text  ·  F2 photo")
-        line = OnscreenText(keys, parent=self.help, pos=(0.09, 0.07), scale=0.034, fg=FADED, font=body_font,
-                            align=TextNode.A_left, mayChange=True)
-        width = line.textNode.get_width() * 0.034
-        self._panel(self.help, 0.05, 0.13 + width, 0.038, 0.122, sort=-1)
+        play = ("G or ring the bell: new guest  ·  Click a dish: green outline  ·  "
+                "Right-click a guest: say goodbye")
+        widths = []
+        for row, words in ((0.116, keys), (0.066, play)):
+            line = OnscreenText(words, parent=self.help, pos=(0.09, row), scale=0.034, fg=FADED, font=body_font,
+                                align=TextNode.A_left, mayChange=True)
+            widths.append(line.textNode.get_width() * 0.034)
+        self._panel(self.help, 0.05, 0.13 + max(widths), 0.034, 0.168, sort=-1)
 
         self.badge = self.a2dTopRight.attach_new_node("view")
         self._panel(self.badge, -0.47, -0.05, -0.165, -0.065, sort=-1)
@@ -100,6 +106,7 @@ class LanternHouse(ShowBase):
         self.text_visible = not self.text_visible
         for node in (self.text, self.help, self.badge):
             node.show() if self.text_visible else node.hide()
+        self.guests.show_ui(self.text_visible)
 
     def take_photo(self):
         folder = Path(__file__).resolve().parent.parent / "photos"
@@ -115,6 +122,7 @@ class LanternHouse(ShowBase):
         if self.options.shot:
             now = 3.0 + self.frames / 60.0
         self.orbit.update(dt)
+        self.guests.update(now, dt)
         self.effects.update(now)
         self.renderer.update(now, self.orbit.distance)
         if self.orbit.name != self.caption.getText():

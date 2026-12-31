@@ -242,25 +242,22 @@ def kitchen(b, extras):
         props.chochin(b, x, 3.55, 2.68, radius=0.2, height=0.48, hang_from=3.14, intensity=1.15)
 
     for i, x in enumerate((-5.2, -3.95, -2.7, -1.45, -0.2)):
-        props.stool(b, x, 2.74 + 0.04 * (i % 2), ((146, 46, 36), (52, 66, 96))[i % 2])
+        y = 2.74 + 0.04 * (i % 2)
+        props.stool(b, x, y, ((146, 46, 36), (52, 66, 96))[i % 2])
+        extras["seats"].append((x, y, 0.765, 0.0))
 
     # On the counter
     top = 1.13
     for x, colour in ((-5.2, (96, 40, 36)), (-3.95, (52, 66, 96)), (-2.7, (96, 40, 36)), (-1.45, (52, 66, 96))):
         props.place_setting(b, x, 3.40, top, 0, colour)
-    for x in (-4.55, -0.8):
-        slab(b, "hinoki", x - 0.27, x + 0.27, 3.58, 3.86, top, top + 0.045, bevel=0.012)
-        for k in range(5):
-            props.sushi(b, x - 0.2 + k * 0.1, 3.72, top + 0.047, 12, ((236, 116, 66), (176, 42, 46), (240, 214, 120))[k % 3])
-    props.tokkuri(b, -3.35, 3.74, top)
-    props.cup(b, -3.18, 3.68, top, (210, 200, 180), tea=False)
-    props.cup(b, -3.22, 3.82, top, (210, 200, 180), tea=False)
-    props.teapot(b, -2.05, 3.72, top, 2.4)
-    for k in range(4):
-        props.plate(b, -0.3, 3.74, top + k * 0.022, 0.12, (80, 110, 140))
     maneki_neko(b, -5.78, 3.62, top)
     for x in (-4.9, -1.9, 0.25):
-        props.candle_lamp(b, x, 3.82, top)
+        props.candle_lamp(b, x, 3.90, top)
+
+    # Where orders appear: a back row, and a front row between the place settings
+    extras["slots"] = ([(float(x), 3.74, top) for x in np.arange(-5.40, 0.40, 0.36)]
+                       + [(x, 3.37, top) for x in (-4.76, -4.40, -3.51, -3.15, -2.26, -1.90,
+                                                   -1.02, -0.67, -0.32, 0.03, 0.38)])
 
     # Back bench with cupboard doors
     slab(b, "walnut", -6.75, 0.85, 5.32, 6.0, 0.0, 0.90, (185, 155, 138), bevel=0.02)
@@ -416,6 +413,7 @@ def tatami_room(b, extras):
             a = k * np.pi / 2
             px, py = cx + np.cos(a) * 0.96, cy + np.sin(a) * 0.96
             props.cushion(b, px, py, h, np.degrees(a) + b.rng.uniform(-9, 9), colours[(t + k) % 4])
+            extras["seats"].append((float(px), float(py), h + 0.11, float(props.facing((cx - px, cy - py)))))
             qx, qy = cx + np.cos(a) * 0.4, cy + np.sin(a) * 0.4
             props.cup(b, qx, qy, top + 0.008, (214, 204, 184))
             props.plate(b, cx + np.cos(a + 0.5) * 0.37, cy + np.sin(a + 0.5) * 0.37, top + 0.008, 0.075, (64, 84, 110))
@@ -473,8 +471,11 @@ def dining(b, extras):
         top = 0.783
         slab(b, "fabric", x - 0.15, x + 0.15, y - 0.45, y + 0.45, top - 0.002, top + 0.003, (170, 140, 96), bevel=0.001)
         for side in (-1, 1):
-            props.chair(b, x + side * 0.9 + b.rng.uniform(-0.03, 0.03), y + b.rng.uniform(-0.04, 0.04),
-                        side * 90 + b.rng.uniform(-6, 6), cushions[i])
+            chair_x = x + side * 0.9 + b.rng.uniform(-0.03, 0.03)
+            chair_y = y + b.rng.uniform(-0.04, 0.04)
+            yaw = side * 90 + b.rng.uniform(-6, 6)
+            props.chair(b, chair_x, chair_y, yaw, cushions[i])
+            extras["seats"].append((chair_x, chair_y, 0.53, yaw))
             props.place_setting(b, x + side * 0.36, y, top + 0.003, side * 90, mats[i])
         props.candle_lamp(b, x, y + 0.17, top + 0.004)
         props.flower_sprig(b, x + 0.03, y - 0.2, top + 0.003,
@@ -485,6 +486,7 @@ def dining(b, extras):
     props.round_table(b, x, y)
     for dx, dy in ((0, -0.93), (-0.93, 0), (0.93, 0)):
         props.chair(b, x + dx, y + dy, props.facing((-dx, -dy)), (54, 72, 106))
+        extras["seats"].append((x + dx, y + dy, 0.53, float(props.facing((-dx, -dy)))))
         props.place_setting(b, x + dx * 0.42, y + dy * 0.42, 0.785, props.facing((-dx, -dy)), (96, 40, 36))
     props.teapot(b, x + 0.1, y + 0.22, 0.785, 2.0, (130, 60, 44))
     props.candle_lamp(b, x - 0.04, y + 0.02, 0.785)
@@ -504,7 +506,7 @@ def dining(b, extras):
 
 
 # ------------------------------------------------------------- window corner --
-def window_corner(b):
+def window_corner(b, extras):
     cy, cz, radius = -2.45, 1.98, 1.28
     round_window(b, cy, cz, radius)
     b.light((6.35, cy, cz), (1.0, 0.64, 0.34), 3.4, 5.2, shadow=True)
@@ -515,6 +517,7 @@ def window_corner(b):
     for k, (dy, colour) in enumerate(((-0.85, (150, 52, 40)), (-0.15, (52, 68, 100)), (0.55, (172, 128, 58)))):
         b.box("fabric", (6.62, cy + dy, 0.515), (0.5, 0.62, 0.11), colour, bevel=0.05)
         b.box("fabric", (6.82, cy + dy + 0.02, 0.73), (0.16, 0.46, 0.36), colour, bevel=0.075, rot=rot_y(12))
+        extras["seats"].append((6.56, cy + dy, 0.57, 90.0))
     props.bonsai(b, 6.6, cy + 1.05, 0.46, 0.7, (88, 128, 56))
     props.teapot(b, 6.55, cy - 0.5, 0.575, 1.5)
 
@@ -576,6 +579,20 @@ def entrance(b):
     fence(b, "y", -6.93, -1.05, 3.15)
     slab(b, "walnut", -6.99, -6.87, 3.2, 6.0, 0.0, 0.92, (175, 146, 132), bevel=0.018)
     slab(b, "hinoki", -7.02, -6.84, 3.18, 6.0, 0.92, 0.98, bevel=0.018)
+
+
+def welcome_bell(b, extras):
+    """A brass bell on a stand beside the door mat: ring it to call a guest in."""
+    x, y = -5.08, -1.72
+    b.lathe("walnut", [(0, 0), (0.17, 0), (0.17, 0.035), (0.055, 0.09), (0.042, 0.62), (0.175, 0.66),
+                       (0.175, 0.71), (0, 0.71)], (x, y, 0), segments=28)
+    b.lathe("fabric", [(0, 0.705), (0.15, 0.705), (0.145, 0.73), (0, 0.732)], (x, y, 0), (150, 44, 36), segments=28)
+    b.lathe("brass", [(0.128, 0.0), (0.118, 0.022), (0.094, 0.07), (0.082, 0.14), (0.056, 0.182), (0, 0.196)],
+            (x, y, 0.732), (236, 194, 112), segments=32)
+    b.sphere("brass", (x, y, 0.95), 0.03, (236, 194, 112), segments=14, rings=10)
+    b.light((x - 0.1, y - 0.25, 1.25), WARM, 0.6, 1.5)
+    extras["bell"] = (x, y, 0.82)
+    extras["door"] = (-5.72, -2.8, 0.02)       # the welcome ring, on the mat
 
 
 def sake_barrel(b, x, y, z, emblem):
@@ -768,7 +785,7 @@ def dining_details(b):
 def build():
     """Return (builder, extras) describing the whole restaurant."""
     b = Builder(seed=7)
-    extras = {"steam": [], "fireflies": [], "pond": None, "views": VIEWS}
+    extras = {"steam": [], "fireflies": [], "pond": None, "views": VIEWS, "seats": []}
     plinth(b)
     floors(b)
     walls(b)
@@ -776,7 +793,8 @@ def build():
     tatami_room(b, extras)
     dining(b, extras)
     dining_details(b)
-    window_corner(b)
+    window_corner(b, extras)
     entrance(b)
+    welcome_bell(b, extras)
     garden(b, extras)
     return b, extras

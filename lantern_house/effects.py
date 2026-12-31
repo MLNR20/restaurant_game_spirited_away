@@ -9,6 +9,12 @@ from .renderer import MASK_LAMP, MASK_SUN, make_geom_node, make_shader
 STEAM_PUFFS = 12
 STEAM_LIFE = 2.6
 
+# Ordinary blending for colour but "over" for alpha, so that a soft sprite does not
+# leave a see-through patch: the last pass reads alpha to show the backdrop.
+OVER = ColorBlendAttrib.make(ColorBlendAttrib.M_add, ColorBlendAttrib.O_incoming_alpha,
+                             ColorBlendAttrib.O_one_minus_incoming_alpha, ColorBlendAttrib.M_add,
+                             ColorBlendAttrib.O_one, ColorBlendAttrib.O_one_minus_incoming_alpha, LColor(0, 0, 0, 0))
+
 
 class Effects:
     def __init__(self, renderer, extras):
@@ -43,6 +49,8 @@ class Effects:
         if glow:
             node.set_attrib(ColorBlendAttrib.make(ColorBlendAttrib.M_add, ColorBlendAttrib.O_incoming_alpha,
                                                   ColorBlendAttrib.O_one))
+        else:
+            node.set_attrib(OVER)
         return node
 
     def _model(self, builder, name):
