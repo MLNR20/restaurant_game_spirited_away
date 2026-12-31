@@ -95,14 +95,14 @@ def make_texture(name, pixels):
 
 
 class Renderer:
-    def __init__(self, base, builder, samples=4):
+    def __init__(self, base, builder, samples=4, painted=None):
         self.base = base
         self.samples = samples
         base.cam.node().set_camera_mask(MASK_VIEW)
 
         self.scene_shader = make_shader("scene.vert", "scene.frag", lit=True)
         self.water_shader = make_shader("scene.vert", "water.frag", lit=True)
-        self.textures = self._load_textures(builder)
+        self.textures = self._load_textures(builder, painted)
 
         self._setup_reflection()
         self.root = base.render.attach_new_node("restaurant")
@@ -119,10 +119,16 @@ class Renderer:
         self.update(0.0)
 
     # -------------------------------------------------------------- content --
-    def _load_textures(self, builder):
-        needed = sorted({MATERIALS[material].texture for material, _ in builder.groups} | {"ceramic", "fabric"})
-        with ThreadPoolExecutor(8) as pool:
-            painted = dict(zip(needed, pool.map(textures.generate, needed)))
+    @staticmethod
+    def textures_for(builder):
+        """Names of the textures this building (and its guests) will need."""
+        return sorted({MATERIALS[material].texture for material, _ in builder.groups} | {"ceramic", "fabric"})
+
+    def _load_textures(self, builder, painted):
+        if painted is None:
+            needed = self.textures_for(builder)
+            with ThreadPoolExecutor(8) as pool:
+                painted = dict(zip(needed, pool.map(textures.generate, needed)))
         return {name: (make_texture(name, albedo), make_texture(name + "_normal", normal))
                 for name, (albedo, normal) in painted.items()}
 
@@ -389,6 +395,8 @@ class Renderer:
         for key, value in dict(scene_tex=scene, depth_tex=depth, half_tex=half, quarter_tex=quarter,
                                soft_tex=soft, bloom_tex=bloom, ao_tex=ao).items():
             self.final.set_shader_input(key, value)
+        self.final.set_shader_input("backdrop_inner", LVecBase3f(0.80, 0.745, 0.665))
+        self.final.set_shader_input("backdrop_outer", LVecBase3f(0.40, 0.345, 0.295))
         self.lens_quads.append(self.final)
         self.focus = LVecBase4f(55.0, 2.5, 14.0, 0.85)
         self.exposure, self.bloom = 1.0, 0.16

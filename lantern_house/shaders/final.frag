@@ -11,6 +11,8 @@ uniform sampler2D ao_tex;
 uniform vec4 lens;               // near, far, tan(half fov x), tan(half fov y)
 uniform vec4 focus;              // distance, sharp range, blur range, strength
 uniform vec4 look;               // exposure, bloom, aspect, unused
+uniform vec3 backdrop_inner;     // behind the model: centre and edge colours
+uniform vec3 backdrop_outer;
 
 out vec4 frag_color;
 
@@ -25,7 +27,7 @@ vec3 filmic(vec3 x) {
 vec3 backdrop() {
     vec2 p = (uv - vec2(0.5, 0.58)) * vec2(look.z, 1.0);
     float d = length(p);
-    vec3 color = mix(vec3(0.80, 0.745, 0.665), vec3(0.40, 0.345, 0.295), smoothstep(0.05, 1.15, d));
+    vec3 color = mix(backdrop_inner, backdrop_outer, smoothstep(0.05, 1.15, d));
     // soft shadow under the floating model
     float cover = texture(soft_tex, uv + vec2(-0.004, 0.05)).a;
     return color * (1.0 - 0.42 * smoothstep(0.0, 0.85, cover));

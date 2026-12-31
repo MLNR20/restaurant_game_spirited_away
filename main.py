@@ -1,6 +1,7 @@
-"""Lantern House: a 3D restaurant design you can look around.
+"""Tamashii Diner: a 3D restaurant for spirits.
 
     python main.py
+    python main.py --skip-title
     python main.py --shot room.png --view Kitchen --size 1920x1080
 """
 
@@ -14,11 +15,12 @@ def main():
     parser.add_argument("--size", default="1600x900", help="window size, WIDTHxHEIGHT")
     parser.add_argument("--view", default="Overview", help="starting view")
     parser.add_argument("--shot", metavar="FILE", help="save one picture and quit, without opening a window")
+    parser.add_argument("--skip-title", action="store_true", help="go straight into the restaurant")
     options = parser.parse_args()
     width, height = (int(n) for n in options.size.lower().split("x"))
 
     load_prc_file_data("", f"""
-        window-title Lantern House
+        window-title Tamashii Diner
         win-size {width} {height}
         textures-power-2 none
         audio-library-name null
