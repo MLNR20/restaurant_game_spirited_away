@@ -1,0 +1,6 @@
+__pycache__/
+*.pyc
+
+# Generated: photos taken with F2, and the exported model (python export_model.py)
+photos/
+model/
