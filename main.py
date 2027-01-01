@@ -2,6 +2,7 @@
 
     python main.py
     python main.py --skip-title
+    python main.py --shop full
     python main.py --shot room.png --view Kitchen --size 1920x1080
 """
 
@@ -15,7 +16,9 @@ def main():
     parser.add_argument("--size", default="1600x900", help="window size, WIDTHxHEIGHT")
     parser.add_argument("--view", default="Overview", help="starting view")
     parser.add_argument("--shot", metavar="FILE", help="save one picture and quit, without opening a window")
-    parser.add_argument("--skip-title", action="store_true", help="go straight into the restaurant")
+    parser.add_argument("--skip-title", action="store_true", help="go straight into the game")
+    parser.add_argument("--shop", choices=("small", "full"), default="small",
+                        help="the three-table starter shop, or the full restaurant")
     options = parser.parse_args()
     width, height = (int(n) for n in options.size.lower().split("x"))
 

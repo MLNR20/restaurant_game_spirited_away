@@ -134,6 +134,10 @@ class Renderer:
 
     def apply_material(self, node, name):
         spec = MATERIALS[name]
+        if spec.texture not in self.textures:          # only a character uses it: paint it now
+            albedo, normal = textures.generate(spec.texture)
+            self.textures[spec.texture] = (make_texture(spec.texture, albedo),
+                                           make_texture(spec.texture + "_normal", normal))
         albedo, normal = self.textures[spec.texture]
         if name == "water":
             node.set_shader(self.water_shader)

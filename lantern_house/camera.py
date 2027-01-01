@@ -24,6 +24,7 @@ class OrbitCamera(DirectObject):
         self.name = start if start in views else self.names[0]
         self.goal = self._copy(views[self.name])
         self.now = self._copy(self.goal)
+        self.enabled = True                 # False while the game is paused
         self.turntable = False
         self.turn_time = 0.0
         self.dragging = None
@@ -34,12 +35,12 @@ class OrbitCamera(DirectObject):
         for button, mode in (("mouse1", "orbit"), ("mouse3", "pan"), ("mouse2", "pan")):
             self.accept(button, self._press, [mode])
             self.accept(button + "-up", self._release)
-        self.accept("wheel_up", self.zoom, [0.89])
-        self.accept("wheel_down", self.zoom, [1.0 / 0.89])
+        self.accept("wheel_up", self._input, [self.zoom, 0.89])
+        self.accept("wheel_down", self._input, [self.zoom, 1.0 / 0.89])
         for number, name in enumerate(self.names, start=1):
-            self.accept(str(number), self.show, [name])
-        self.accept("r", self.show, ["Overview"])
-        self.accept("space", self.toggle_turntable)
+            self.accept(str(number), self._input, [self.show, name])
+        self.accept("r", self._input, [self.show, "Overview"])
+        self.accept("space", self._input, [self.toggle_turntable])
         self.fit_lens()
         self.place()
 
@@ -47,6 +48,10 @@ class OrbitCamera(DirectObject):
     def _copy(view):
         return {"target": list(view["target"]), "yaw": view["yaw"], "pitch": view["pitch"],
                 "distance": view["distance"]}
+
+    def _input(self, action, *args):
+        if self.enabled:
+            action(*args)
 
     def show(self, name):
         self.name = name
@@ -61,6 +66,8 @@ class OrbitCamera(DirectObject):
         self.goal["distance"] = clamp(self.goal["distance"] * factor, *DISTANCE_LIMITS)
 
     def _press(self, mode):
+        if not self.enabled:
+            return
         self.dragging, self.last_mouse = mode, None
         self.turntable = False
 

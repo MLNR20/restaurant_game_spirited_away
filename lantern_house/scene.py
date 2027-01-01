@@ -31,6 +31,42 @@ def slab(b, material, x0, x1, y0, y1, z0, z1, colour=(255, 255, 255), bevel=0.01
           colour, bevel=bevel, **kw)
 
 
+# -------------------------------------------------------- what the game needs --
+def new_extras(views):
+    """What a shop tells the game about itself, besides its shape."""
+    return {"views": views, "seats": [], "places": [], "stools": set(), "counter": {"sushi": [], "drink": []},
+            "stations": {}, "steam": [], "fireflies": [], "pond": None, "leaves": None, "door": None, "bell": None}
+
+
+def add_seat(extras, seat, place, stool=False):
+    """A seat (x, y, z, yaw) and the spot where that guest's food is set down."""
+    if stool:
+        extras["stools"].add(len(extras["seats"]))
+    extras["seats"].append(tuple(float(v) for v in seat))
+    extras["places"].append(tuple(float(v) for v in place))
+
+
+def chef_station(b, kind, x, y=3.83, top=1.13):
+    """The chef's things at the back of the counter: a board for sushi, or the makings of a drink."""
+    if kind == "sushi":
+        slab(b, "hinoki", x - 0.23, x + 0.23, y - 0.11, y + 0.14, top, top + 0.032, (255, 232, 194), bevel=0.01)
+        b.box("metal", (x + 0.08, y - 0.055, top + 0.04), (0.2, 0.045, 0.006), (210, 214, 222), bevel=0.002)
+        b.box("walnut", (x - 0.075, y - 0.055, top + 0.044), (0.11, 0.03, 0.022), bevel=0.006)
+        b.lathe("hinoki", [(0, 0), (0.07, 0), (0.082, 0.062), (0.07, 0.064), (0.064, 0.03), (0, 0.03)],
+                (x - 0.11, y + 0.055, top + 0.032), segments=20)
+        b.sphere("fabric", (x - 0.11, y + 0.055, top + 0.08), (0.06, 0.06, 0.028), (252, 248, 236),
+                 segments=16, rings=8, lumps=0.06)
+        for k, colour in enumerate(((240, 118, 62), (188, 36, 48))):
+            b.box("ceramic", (x + 0.06 + k * 0.085, y + 0.06, top + 0.05), (0.07, 0.1, 0.028), colour, bevel=0.012)
+    else:
+        props.big_bottle(b, x + 0.44, y + 0.08, top, (118, 74, 38))
+        props.big_bottle(b, x + 0.56, y + 0.1, top, (52, 92, 62))
+        props.bowl(b, x + 0.27, y + 0.06, top, (222, 214, 196))
+        for dx, dy in ((-0.02, 0.0), (0.025, 0.012), (0.0, -0.022)):
+            b.sphere("ceramic", (x + 0.27 + dx, y + 0.06 + dy, top + 0.05), 0.027, (250, 206, 56),
+                     segments=12, rings=8)
+
+
 # ---------------------------------------------------------------------- base --
 def plinth(b):
     x0, x1, y0, y1 = BASE
@@ -244,7 +280,7 @@ def kitchen(b, extras):
     for i, x in enumerate((-5.2, -3.95, -2.7, -1.45, -0.2)):
         y = 2.74 + 0.04 * (i % 2)
         props.stool(b, x, y, ((146, 46, 36), (52, 66, 96))[i % 2])
-        extras["seats"].append((x, y, 0.765, 0.0))
+        add_seat(extras, (x, y, 0.765, 0.0), (x + 0.2, 3.27, 1.132), stool=True)
 
     # On the counter
     top = 1.13
@@ -254,10 +290,12 @@ def kitchen(b, extras):
     for x in (-4.9, -1.9, 0.25):
         props.candle_lamp(b, x, 3.90, top)
 
-    # Where orders appear: a back row, and a front row between the place settings
-    extras["slots"] = ([(float(x), 3.74, top) for x in np.arange(-5.40, 0.40, 0.36)]
-                       + [(x, 3.37, top) for x in (-4.76, -4.40, -3.51, -3.15, -2.26, -1.90,
-                                                   -1.02, -0.67, -0.32, 0.03, 0.38)])
+    # The chef's two stations, and where finished dishes wait along the counter
+    for kind, x, waiting in (("sushi", -3.9, (-3.35, -4.45, -3.0, -4.8, -2.65, -5.15)),
+                             ("drink", -1.7, (-1.15, -2.2, -0.75, -0.4, -0.05, 0.3))):
+        chef_station(b, kind, x, top=top)
+        extras["stations"][kind] = (x, 4.36)
+        extras["counter"][kind] = [(at, 3.70, top) for at in waiting]
 
     # Back bench with cupboard doors
     slab(b, "walnut", -6.75, 0.85, 5.32, 6.0, 0.0, 0.90, (185, 155, 138), bevel=0.02)
@@ -413,7 +451,8 @@ def tatami_room(b, extras):
             a = k * np.pi / 2
             px, py = cx + np.cos(a) * 0.96, cy + np.sin(a) * 0.96
             props.cushion(b, px, py, h, np.degrees(a) + b.rng.uniform(-9, 9), colours[(t + k) % 4])
-            extras["seats"].append((float(px), float(py), h + 0.11, float(props.facing((cx - px, cy - py)))))
+            add_seat(extras, (px, py, h + 0.11, props.facing((cx - px, cy - py))),
+                     (cx + np.cos(a - 0.45) * 0.45, cy + np.sin(a - 0.45) * 0.45, top + 0.012))
             qx, qy = cx + np.cos(a) * 0.4, cy + np.sin(a) * 0.4
             props.cup(b, qx, qy, top + 0.008, (214, 204, 184))
             props.plate(b, cx + np.cos(a + 0.5) * 0.37, cy + np.sin(a + 0.5) * 0.37, top + 0.008, 0.075, (64, 84, 110))
@@ -475,7 +514,7 @@ def dining(b, extras):
             chair_y = y + b.rng.uniform(-0.04, 0.04)
             yaw = side * 90 + b.rng.uniform(-6, 6)
             props.chair(b, chair_x, chair_y, yaw, cushions[i])
-            extras["seats"].append((chair_x, chair_y, 0.53, yaw))
+            add_seat(extras, (chair_x, chair_y, 0.53, yaw), (x + side * 0.36, y + 0.27, top + 0.006))
             props.place_setting(b, x + side * 0.36, y, top + 0.003, side * 90, mats[i])
         props.candle_lamp(b, x, y + 0.17, top + 0.004)
         props.flower_sprig(b, x + 0.03, y - 0.2, top + 0.003,
@@ -486,7 +525,9 @@ def dining(b, extras):
     props.round_table(b, x, y)
     for dx, dy in ((0, -0.93), (-0.93, 0), (0.93, 0)):
         props.chair(b, x + dx, y + dy, props.facing((-dx, -dy)), (54, 72, 106))
-        extras["seats"].append((x + dx, y + dy, 0.53, float(props.facing((-dx, -dy)))))
+        ux, uy = np.sign(dx), np.sign(dy)             # out towards the chair, then a step aside
+        add_seat(extras, (x + dx, y + dy, 0.53, props.facing((-dx, -dy))),
+                 (x + ux * 0.42 - uy * 0.27, y + uy * 0.42 + ux * 0.27, 0.788))
         props.place_setting(b, x + dx * 0.42, y + dy * 0.42, 0.785, props.facing((-dx, -dy)), (96, 40, 36))
     props.teapot(b, x + 0.1, y + 0.22, 0.785, 2.0, (130, 60, 44))
     props.candle_lamp(b, x - 0.04, y + 0.02, 0.785)
@@ -517,7 +558,7 @@ def window_corner(b, extras):
     for k, (dy, colour) in enumerate(((-0.85, (150, 52, 40)), (-0.15, (52, 68, 100)), (0.55, (172, 128, 58)))):
         b.box("fabric", (6.62, cy + dy, 0.515), (0.5, 0.62, 0.11), colour, bevel=0.05)
         b.box("fabric", (6.82, cy + dy + 0.02, 0.73), (0.16, 0.46, 0.36), colour, bevel=0.075, rot=rot_y(12))
-        extras["seats"].append((6.56, cy + dy, 0.57, 90.0))
+        add_seat(extras, (6.56, cy + dy, 0.57, 90.0), (6.33, cy + dy, 0.463))
     props.bonsai(b, 6.6, cy + 1.05, 0.46, 0.7, (88, 128, 56))
     props.teapot(b, 6.55, cy - 0.5, 0.575, 1.5)
 
@@ -532,8 +573,9 @@ def window_corner(b, extras):
 
 
 # ------------------------------------------------------------------ entrance --
-def entrance(b):
-    x, y0, y1 = -6.62, -4.2, -1.4
+def torii_gate(b, x, y0, y1):
+    """The red gate over the door, with its curtain and two lanterns."""
+    middle = (y0 + y1) / 2
     for y in (y0, y1):
         b.cylinder("granite", (x, y, 0.0), 0.2, 0.2, segments=24, bevel=0.035)
         b.cylinder("lacquer", (x, y, 0.19), 0.125, 2.9, top_radius=0.11, segments=28)
@@ -547,11 +589,15 @@ def entrance(b):
     steps = np.linspace(0, 1, 25)
     b.tube("lacquer", [beam(3.02, t) for t in steps], 0.108, segments=14)
     b.tube("black_lacquer", [beam(3.14, t) for t in steps], 0.072, (34, 26, 22), segments=12)
-    slab(b, "walnut", x - 0.09, x + 0.09, -3.0, -2.6, 2.62, 2.94, bevel=0.02)
+    slab(b, "walnut", x - 0.09, x + 0.09, middle - 0.2, middle + 0.2, 2.62, 2.94, bevel=0.02)
 
     noren_curtain(b, "y", x, y0 + 0.16, y1 - 0.16, 2.46, 0.62, 4)
     props.chochin(b, x - 0.24, y0 - 0.02, 2.02, radius=0.17, height=0.44, hang_from=2.48, intensity=1.3)
     props.chochin(b, x - 0.24, y1 + 0.02, 2.02, radius=0.17, height=0.44, hang_from=2.48, intensity=1.3)
+
+
+def entrance(b):
+    torii_gate(b, -6.62, -4.2, -1.4)
 
     # Door mat, bench and umbrella stand
     slab(b, "straw", -6.25, -5.2, -3.5, -2.1, 0.0, 0.02, (220, 196, 140), bevel=0.008)
@@ -581,9 +627,8 @@ def entrance(b):
     slab(b, "hinoki", -7.02, -6.84, 3.18, 6.0, 0.92, 0.98, bevel=0.018)
 
 
-def welcome_bell(b, extras):
+def welcome_bell(b, extras, x=-5.08, y=-1.72, door=(-5.72, -2.8, 0.02)):
     """A brass bell on a stand beside the door mat: ring it to call a guest in."""
-    x, y = -5.08, -1.72
     b.lathe("walnut", [(0, 0), (0.17, 0), (0.17, 0.035), (0.055, 0.09), (0.042, 0.62), (0.175, 0.66),
                        (0.175, 0.71), (0, 0.71)], (x, y, 0), segments=28)
     b.lathe("fabric", [(0, 0.705), (0.15, 0.705), (0.145, 0.73), (0, 0.732)], (x, y, 0), (150, 44, 36), segments=28)
@@ -592,7 +637,7 @@ def welcome_bell(b, extras):
     b.sphere("brass", (x, y, 0.95), 0.03, (236, 194, 112), segments=14, rings=10)
     b.light((x - 0.1, y - 0.25, 1.25), WARM, 0.6, 1.5)
     extras["bell"] = (x, y, 0.82)
-    extras["door"] = (-5.72, -2.8, 0.02)       # the welcome ring, on the mat
+    extras["door"] = door                       # the welcome ring, on the mat
 
 
 def sake_barrel(b, x, y, z, emblem):
@@ -680,6 +725,7 @@ def garden(b, extras):
         b.sphere("leaf", (cx, cy, water_z + 0.008), (r, r, 0.006), (70, 120, 52), segments=16, rings=4)
     b.sphere("fabric", (-1.55, -6.55, water_z + 0.045), (0.05, 0.05, 0.038), (248, 186, 200), segments=12, rings=8)
     extras["pond"] = POND
+    extras["leaves"] = ((4.9, 6.7), (-7.2, -6.3), (1.2, 1.9))
     b.light((-2.8, -6.75, 0.55), (0.45, 0.75, 1.0), 0.6, 2.4)
 
     # Planting
@@ -785,7 +831,7 @@ def dining_details(b):
 def build():
     """Return (builder, extras) describing the whole restaurant."""
     b = Builder(seed=7)
-    extras = {"steam": [], "fireflies": [], "pond": None, "views": VIEWS, "seats": []}
+    extras = new_extras(VIEWS)
     plinth(b)
     floors(b)
     walls(b)

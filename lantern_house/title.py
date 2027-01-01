@@ -1,11 +1,11 @@
-"""The title screen, over a rainy-night picture of the diner, and the loading screen."""
+"""The title screen over a rainy-night picture of the diner, the loading screen and the pause menu."""
 
 import json
 import time
 from pathlib import Path
 
 import numpy as np
-from direct.gui.DirectGui import DGG, DirectButton
+from direct.gui.DirectGui import DGG, DirectButton, DirectFrame
 from direct.gui.OnscreenText import OnscreenText
 from direct.showbase.DirectObject import DirectObject
 from panda3d.core import CardMaker, LVecBase2f, LVecBase4f, PTA_LVecBase4f, TextNode, TransparencyAttrib
@@ -137,6 +137,18 @@ def card(parent, texture, left, right, bottom, top):
     return node
 
 
+def picture_button(parent, label, kana, x, z, command):
+    """A large menu button, centred at (x, z)."""
+    idle, down, hover = (texture_of("button", button_picture(label, kana, state))
+                         for state in ("idle", "down", "hover"))
+    half_w, half_h = 340 / PX / 2, 88 / PX / 2
+    button = DirectButton(parent=parent, pos=(x, 0, z), frameSize=(-half_w, half_w, -half_h, half_h),
+                          relief=DGG.FLAT, frameColor=(1, 1, 1, 1), frameTexture=(idle, down, hover, idle),
+                          command=command)
+    button.set_transparency(TransparencyAttrib.M_alpha)
+    return button
+
+
 def blackout(base, order):
     """A black sheet over the whole window."""
     node = card(base.render2d, None, -1, 1, -1, 1)
@@ -185,14 +197,7 @@ class TitleScreen(DirectObject):
         base.task_mgr.add(self._update, "title")
 
     def _button(self, label, kana, height, command):
-        idle, down, hover = (texture_of("button", button_picture(label, kana, state))
-                             for state in ("idle", "down", "hover"))
-        half_w, half_h = 340 / PX / 2, 88 / PX / 2
-        button = DirectButton(parent=self.menu, pos=(MARGIN + half_w, 0, height),
-                              frameSize=(-half_w, half_w, -half_h, half_h), relief=DGG.FLAT,
-                              frameColor=(1, 1, 1, 1), frameTexture=(idle, down, hover, idle), command=command)
-        button.set_transparency(TransparencyAttrib.M_alpha)
-        return button
+        return picture_button(self.menu, label, kana, MARGIN + 340 / PX / 2, height, command)
 
     def start(self):
         if self.pressed_at is None:
@@ -234,6 +239,29 @@ class TitleScreen(DirectObject):
         self.exit_button.destroy()
         for node in (self.picture, self.rain, self.menu, self.veil):
             node.remove_node()
+
+
+class PauseMenu:
+    """The room dimmed behind "Paused", with a way back and a way out."""
+
+    def __init__(self, base, on_resume, on_exit):
+        self.root = base.aspect2d.attach_new_node("pause", 60)     # over everything else on screen
+        # A sheet that takes the clicks, so nothing underneath can be pressed.
+        DirectFrame(parent=self.root, frameSize=(-4, 4, -2, 2), frameColor=(0.035, 0.02, 0.03, 0.66),
+                    state=DGG.NORMAL, sortOrder=0)
+        menu = self.root.attach_new_node("menu", 1)
+        japanese = font(JAPANESE, 62)
+        for words, face, height in (("Paused", font(SERIF, 128), 0.34),) + (
+                (("一時停止", japanese, 0.19),) if japanese else ()):
+            image, _ = lettering(words, face, CREAM)
+            wide, tall = image.width / (2 * PX), image.height / (2 * PX)
+            card(menu, texture_of("paused", image), -wide / 2, wide / 2, height - tall / 2, height + tall / 2)
+        picture_button(menu, "Resume", "つづける", 0.0, -0.03, on_resume)
+        picture_button(menu, "Exit Game", "おわる", 0.0, -0.27, on_exit)
+        self.root.hide()
+
+    def show(self, visible):
+        self.root.show() if visible else self.root.hide()
 
 
 class LoadingScreen:

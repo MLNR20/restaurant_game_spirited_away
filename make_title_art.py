@@ -39,7 +39,7 @@ def main():
     """)
     from lantern_house.app import LanternHouse
 
-    app = LanternHouse(SimpleNamespace(view="Overview", shot=None, skip_title=True))
+    app = LanternHouse(SimpleNamespace(view="Overview", shot=None, skip_title=True, shop="full"))
     app.task_mgr.remove("tick")
     app.guests.rng = np.random.default_rng(12)
     clock = [3.0]
@@ -75,11 +75,10 @@ def main():
         run(0.1)
     run(3.5)
     app.guests.show_ui(False)
-    for node in (app.text, app.help, app.badge):
+    for node in (app.text, app.help, app.badge, app.buttons):
         node.hide()
-    for guest in app.guests.guests:
-        if guest.dish is not None:
-            guest.dish.hide()
+    for item in app.guests.items:
+        item.node.hide()
     run(0.2)
 
     ASSETS.mkdir(exist_ok=True)

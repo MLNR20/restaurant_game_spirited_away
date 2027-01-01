@@ -23,6 +23,7 @@ class Spirit:
     height: float
     accent: tuple          # tints its smoke and sparkles, 0..1
     hover: float = 0.0     # floats this far above the seat
+    setback: float = 0.0   # sits this much further back, to make room for a big belly
 
 
 def _front(x, z, middle, radii):
@@ -264,4 +265,152 @@ def koke():
     return Spirit("Koke", "moss keeper", b, eyes, 0.228, 0.56, (0.55, 0.95, 0.45))
 
 
-DESIGNS = (momo, yuki, akari, ponta, kon, moko, musubi, koke)
+def daichi():
+    """A gentle mountain giant: river stone and moss, with a young maple rooted on its head."""
+    b = Builder(seed=19)
+    stone, chest, dark, ivory = (112, 134, 160), (176, 190, 202), (70, 86, 110), (240, 228, 198)
+    body = [(0, 0), (0.3, 0.015), (0.42, 0.14), (0.455, 0.4), (0.42, 0.68), (0.33, 0.9), (0.2, 1.02), (0, 1.06)]
+    b.lathe("fabric", body, colour=stone, segments=44, scale=(1.0, 0.84))
+    b.sphere("fabric", (0, 0.19, 0.4), (0.3, 0.2, 0.34), chest, segments=30, rings=18)
+
+    head, lift = (0.27, 0.23, 0.23), 1.17
+    b.sphere("fabric", (0, 0.05, lift), head, stone, segments=34, rings=22)
+
+    def face(x, z):
+        return 0.05 + _front(x, z, lift, head)
+
+    for side in (-1, 1):
+        brow = [(side * x, face(x, z) + out, z) for x, z, out in
+                ((0.03, 1.238, 0.004), (0.1, 1.264, 0.014), (0.18, 1.236, 0.004))]
+        b.tube("moss", brow, [0.022, 0.032, 0.016], (168, 208, 118), segments=8)
+        b.sphere("fabric", (side * 0.268, 0.03, 1.15), (0.045, 0.028, 0.065), dark, segments=12, rings=8)
+        b.tube("ceramic", [(side * 0.15, 0.02, 1.34), (side * 0.25, 0.0, 1.42), (side * 0.29, 0.02, 1.52),
+                           (side * 0.275, 0.05, 1.61)], [0.058, 0.045, 0.028, 0.006], ivory, segments=14)
+        b.cylinder("ceramic", (side * 0.082, face(0.082, 1.072) - 0.002, 1.066), 0.022, 0.062, ivory,
+                   top_radius=0.003, segments=10)                                   # little tusks
+    b.sphere("fabric", (0, face(0, 1.145) + 0.004, 1.143), (0.068, 0.042, 0.048), dark, segments=16, rings=10)
+    mouth = [(t * 0.125, face(t * 0.125, 1.064 + 0.032 * t * t) + 0.004, 1.064 + 0.032 * t * t)
+             for t in np.linspace(-1, 1, 11)]
+    b.tube("black_lacquer", mouth, 0.009, INK, segments=6)
+    _cheeks(b, 0.175, face(0.175, 1.12) - 0.002, 1.12, (228, 142, 148))
+
+    b.tube("walnut", [(0, -0.02, 1.38), (0.012, -0.03, 1.48), (0.034, -0.03, 1.56)], [0.022, 0.016, 0.009],
+           segments=8)
+    b.leaves((0.032, -0.03, 1.6), (0.14, 0.13, 0.085), 190, 0.032, (210, 68, 40))
+    for side in (-1, 1):
+        b.sphere("moss", (side * 0.3, -0.04, 0.86), (0.19, 0.2, 0.12), (190, 236, 136), segments=24, rings=14,
+                 lumps=0.14)
+        b.leaves((side * 0.31, -0.04, 0.91), (0.17, 0.17, 0.09), 130, 0.026, (112, 166, 66))
+        b.tube("fabric", [(side * 0.36, 0.0, 0.8), (side * 0.47, 0.08, 0.58), (side * 0.44, 0.22, 0.34),
+                          (side * 0.3, 0.35, 0.17)], [0.1, 0.108, 0.098, 0.088], stone, segments=18)
+        b.sphere("fabric", (side * 0.27, 0.38, 0.13), (0.118, 0.115, 0.1), stone, segments=20, rings=12)
+        for k in (-1, 0, 1):
+            b.sphere("fabric", (side * 0.27 + k * 0.056, 0.478 - 0.008 * k * k, 0.1), 0.036, dark,
+                     segments=10, rings=8)
+        b.sphere("fabric", (side * 0.22, 0.31, 0.05), (0.13, 0.17, 0.08), dark, segments=16, rings=10)
+
+    angles = np.linspace(0.0, 2 * np.pi, 241)                                       # a twisted straw rope
+    for phase in (0.0, np.pi):
+        twist = angles * 24 + phase
+        points = np.stack([(0.452 + 0.018 * np.cos(twist)) * np.cos(angles),
+                           (0.4 + 0.018 * np.cos(twist)) * np.sin(angles), 0.56 + 0.022 * np.sin(twist)], 1)
+        b.tube("straw", points, 0.026, (244, 216, 146), segments=8, caps=False)
+    for degrees in (60, 90, 120):                                                   # folded paper streamers
+        a = np.radians(degrees)
+        for k in range(4):
+            b.box("ceramic", (0.466 * np.cos(a) + 0.012 * (-1) ** k, 0.422 * np.sin(a) + 0.008, 0.512 - k * 0.04),
+                  (0.042, 0.007, 0.044), (252, 250, 242), bevel=0.002)
+    eyes = _eyes(0.095, face(0.095, 1.19) - 0.001, size=0.029, colour=(150, 86, 14), tall=1.05)
+    return Spirit("Daichi", "mountain giant", b, eyes, 1.19, 1.66, (0.55, 0.85, 0.6), setback=0.24)
+
+
+def kawazu():
+    """A frog who has come a long way, in a travelling coat, with a lily pad for a hat."""
+    b = Builder(seed=20)
+    green, spot, cream, indigo = (104, 160, 62), (60, 106, 42), (238, 232, 170), (54, 68, 132)
+    body = [(0, 0), (0.17, 0.012), (0.225, 0.09), (0.215, 0.24), (0.165, 0.4), (0.11, 0.49), (0, 0.51)]
+    deep = 0.84
+    b.lathe("fabric", body, colour=green, segments=40, scale=(1.0, deep))
+    b.sphere("fabric", (0, 0.085, 0.22), (0.145, 0.125, 0.18), cream, segments=24, rings=16)
+
+    head, lift = (0.235, 0.185, 0.148), 0.575
+    b.sphere("fabric", (0, 0.025, lift), head, green, segments=34, rings=22)
+    b.sphere("fabric", (0, 0.085, 0.522), (0.165, 0.112, 0.082), cream, segments=24, rings=14)
+
+    def face(x, z):
+        return 0.025 + _front(x, z, lift, head)
+
+    mouth = [(t * 0.175, face(t * 0.175, 0.568 + 0.028 * t * t) + 0.004, 0.568 + 0.028 * t * t)
+             for t in np.linspace(-1, 1, 15)]
+    b.tube("black_lacquer", mouth, 0.0068, (38, 52, 22), segments=6)
+    _cheeks(b, 0.172, face(0.172, 0.615) - 0.002, 0.615, (240, 140, 118))
+    for side in (-1, 1):
+        b.sphere("black_lacquer", (side * 0.028, face(0.028, 0.628) + 0.001, 0.628), 0.008, (38, 52, 22),
+                 segments=8, rings=6)
+        b.sphere("fabric", (side * 0.122, 0.035, 0.7), 0.092, green, segments=24, rings=16)
+        b.sphere("ceramic", (side * 0.124, 0.084, 0.716), (0.064, 0.056, 0.064), (250, 198, 46),
+                 segments=22, rings=16)
+    for x, z, r in ((0.02, 0.69, 0.038), (-0.1, 0.63, 0.03), (0.13, 0.62, 0.034), (0.0, 0.56, 0.026)):
+        b.sphere("fabric", (x, 0.025 - _front(x, z, lift, head) - 0.002, z), (r, r * 0.45, r * 0.7), spot,
+                 segments=12, rings=8)
+
+    def radius(z):
+        return np.interp(z, [p[1] for p in body], [p[0] for p in body])
+
+    def coat(u, v):                                     # right round the back, open at the front
+        angle = np.radians(118 + u * 304)
+        z = 0.04 + v * 0.39
+        r = radius(z) + 0.014
+        return np.stack([np.cos(angle) * r, np.sin(angle) * r * deep, z], 1)
+
+    b.surface("cloth_sheet", coat, 44, 10, indigo)
+    for degrees in (62, 118):
+        a = np.radians(degrees)
+        edge = [((radius(z) + 0.02) * np.cos(a), (radius(z) + 0.02) * np.sin(a) * deep, z)
+                for z in np.linspace(0.44, 0.045, 9)]
+        b.tube("fabric", edge, 0.018, (244, 240, 226), segments=8)
+    around = np.linspace(0.0, 2 * np.pi, 49)
+    waist = radius(0.165) + 0.028
+    b.tube("fabric", np.stack([np.cos(around) * waist, np.sin(around) * waist * deep, np.full_like(around, 0.165)], 1),
+           0.026, (200, 52, 40), segments=8, caps=False)
+    b.sphere("fabric", (0, waist * deep + 0.012, 0.165), (0.042, 0.026, 0.034), (200, 52, 40),
+             segments=12, rings=8)
+    for side in (-1, 1):
+        b.tube("fabric", [(side * 0.012, waist * deep + 0.02, 0.155), (side * 0.045, waist * deep + 0.04, 0.085)],
+               [0.018, 0.008], (200, 52, 40), segments=8)
+        b.tube("cloth_sheet", [(side * 0.15, 0.02, 0.415), (side * 0.238, 0.05, 0.31)], [0.05, 0.064], indigo,
+               segments=14)
+        b.tube("fabric", [(side * 0.232, 0.05, 0.312), (side * 0.245, 0.15, 0.2), (side * 0.15, 0.225, 0.14)],
+               [0.034, 0.028, 0.026], green, segments=10)
+        b.sphere("fabric", (side * 0.22, 0.015, 0.095), (0.09, 0.168, 0.09), green, segments=20, rings=12)
+        b.tube("fabric", [(side * 0.225, 0.14, 0.075), (side * 0.205, 0.2, 0.03)], [0.044, 0.028], green,
+               segments=10)
+        for k in (-1, 0, 1):
+            tip = (side * 0.205 + k * 0.052, 0.278 - abs(k) * 0.016, 0.018)
+            b.tube("fabric", [(side * 0.205, 0.195, 0.022), tip], [0.02, 0.012], green, segments=8)
+            b.sphere("fabric", tip, 0.018, (156, 200, 92), segments=8, rings=6)
+            b.sphere("fabric", (side * 0.142 + k * 0.028, 0.248 - abs(k) * 0.006, 0.126), (0.015, 0.026, 0.014),
+                     (156, 200, 92), segments=8, rings=6)
+
+    tilt = rot_x(13)
+
+    def pad(u, v):                                      # a lily pad with its notch at the back
+        angle = np.radians(286 + u * 328)
+        r = 0.012 + v * 0.198
+        local = np.stack([np.cos(angle) * r, np.sin(angle) * r, 0.02 - 0.05 * v ** 2
+                          + 0.004 * np.sin(angle * 7) * v], 1)
+        return local @ tilt.T + (0.0, -0.05, 0.815)
+
+    b.surface("cloth_sheet", pad, 40, 6, (74, 140, 58))
+    b.tube("leaf", [(0, -0.05, 0.832), (0.012, -0.058, 0.875)], [0.011, 0.007], (96, 150, 66), segments=8)
+    b.sphere("fabric", (0.085, -0.02, 0.862), (0.026, 0.026, 0.038), (250, 168, 190), segments=12, rings=10)
+
+    eyes = Builder(seed=5)                              # wide pupils on the golden eyes
+    for side in (-1, 1):
+        eyes.sphere("black_lacquer", (side * 0.124, 0.136, 0), (0.039, 0.012, 0.022), INK, segments=16, rings=10)
+        eyes.sphere("ceramic", (side * 0.124 - 0.015, 0.148, 0.011), 0.008, (255, 255, 255), segments=8, rings=6)
+    return Spirit("Kawazu", "travelling frog", b, eyes, 0.716, 0.9, (0.55, 0.95, 0.4))
+
+
+DESIGNS = (momo, yuki, akari, ponta, kon, moko, musubi, koke, daichi, kawazu)
+NEWCOMERS = (8, 9)          # places in DESIGNS that are sure to visit early

@@ -36,7 +36,7 @@ class Effects:
                 self.fireflies.append((home, self.rng.uniform(0, 6.28, 4), self._sprite(glow=True)))
 
         self.koi = self._make_koi(extras["pond"]) if extras["pond"] else []
-        self.leaves = self._make_leaves()
+        self.leaves = self._make_leaves(extras["leaves"]) if extras["leaves"] else []
         self.update(0.0)
 
     def _sprite(self, glow=False):
@@ -91,7 +91,7 @@ class Effects:
             koi.append((fish, tail, path))
         return koi
 
-    def _make_leaves(self):
+    def _make_leaves(self, area):
         leaves = []
         for i in range(18):
             b = Builder(seed=300 + i)
@@ -100,7 +100,7 @@ class Effects:
                   np.tile((0, 0, 1.0), (4, 1)), [(0.5, 0), (1, 0.5), (0.5, 1), (0, 0.5)],
                   [(0, 1, 2), (0, 2, 3)], colour, fix_winding=False)
             node = self._model(b, f"leaf{i}")
-            start = (self.rng.uniform(4.9, 6.7), self.rng.uniform(-7.2, -6.3), self.rng.uniform(1.2, 1.9))
+            start = tuple(self.rng.uniform(low, high) for low, high in area)     # under the maple
             leaves.append((node, start, self.rng.random(), self.rng.uniform(0, 6.28)))
         return leaves
 

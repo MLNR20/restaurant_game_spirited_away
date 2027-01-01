@@ -1,9 +1,11 @@
-"""Spirit guests: called in at the door, poofed into a seat, then ordering.
+"""The game: guests, the chef's orders, serving and money.
 
 Ring for a guest (the button, the bell by the door, or G). It pops up on the
 welcome ring, vanishes in a puff of smoke, lands in a free seat and orders sushi
-or a drink. The dish poofs onto the counter with a white outline, which turns
-green when you click the dish. A thought cloud over the guest shows the order.
+or a drink, shown in a thought cloud. Chef Kitsu makes it, and it poofs onto the
+counter with a white outline. Click the dish (the outline turns green), then
+click the guest who wants it: the food poofs to their place, they pay, eat and
+go home happy.
 """
 
 import numpy as np
@@ -15,12 +17,14 @@ from panda3d.core import (CardMaker, ColorBlendAttrib, CullFaceAttrib, LColor, N
 from PIL import Image, ImageDraw
 
 from . import dishes, spirits
+from .chef import Chef
 from .effects import OVER
 from .mesh import Group
 from .renderer import MASK_LAMP, MASK_MIRROR, MASK_SUN, make_geom_node, make_shader, make_texture
 
 WARP = 0.65             # seconds after ringing: gone from the door, landed in a seat
 ORDER = 1.6             # seconds after ringing: says what it would like
+EAT_TIME = 3.2          # seconds spent over the food before heading home
 MAX_TURN = 70.0         # how far a guest twists round from its table to look at you
 DISH_SCALE = 1.1
 OUTLINE_IDLE = LColor(1.8, 1.8, 1.75, 1.0)
@@ -29,6 +33,7 @@ INK = (0.20, 0.13, 0.09, 1.0)
 FADED = (0.17, 0.11, 0.075, 1.0)
 ADD = ColorBlendAttrib.make(ColorBlendAttrib.M_add, ColorBlendAttrib.O_incoming_alpha, ColorBlendAttrib.O_one)
 WANTS = {"sushi": "sushi", "drink": "a drink"}
+PRICES = {"sushi": 10, "drink": 10}
 
 
 def ease_out_back(k):
@@ -63,7 +68,7 @@ def outline_mesh(builder):
 
 
 def cloud_picture(order, picked, leaning=False):
-    """A thought cloud with a drawing of the order in it (256 x 224).
+    """A thought cloud with a drawing of the order in it (256 x 224). "happy" draws a heart.
 
     A leaning cloud has its trail at the lower right, so it can sit to the left of a head.
     """
@@ -83,7 +88,13 @@ def cloud_picture(order, picked, leaning=False):
         for x, y, r in puffs:
             draw.ellipse(box(x - r - grow, y - r - grow, x + r + grow, y + r + grow), fill=colour)
 
-    if order == "sushi":
+    if order == "happy":
+        heart = (226, 58, 76, 255)
+        draw.ellipse(box(75, 58, 133, 116), fill=heart)
+        draw.ellipse(box(123, 58, 181, 116), fill=heart)
+        draw.polygon([(x * s, y * s) for x, y in ((80, 102), (176, 102), (128, 158))], fill=heart)
+        draw.ellipse(box(89, 70, 108, 85), fill=(255, 190, 196, 255))
+    elif order == "sushi":
         draw.rounded_rectangle(box(66, 112, 196, 128), radius=6 * s, fill=(168, 118, 76, 255))
         for x, topping, stripe in ((99, (240, 118, 62, 255), (255, 200, 166, 255)),
                                    (163, (188, 36, 48, 255), (226, 96, 100, 255))):
@@ -107,6 +118,18 @@ def cloud_picture(order, picked, leaning=False):
     return image.resize((256, 224), Image.LANCZOS)
 
 
+def coin_picture():
+    """An old gold coin with a square hole (96 x 96)."""
+    s = 4
+    image = Image.new("RGBA", (96 * s, 96 * s), (0, 0, 0, 0))
+    draw = ImageDraw.Draw(image)
+    draw.ellipse([4 * s, 4 * s, 92 * s, 92 * s], fill=(234, 178, 54, 255), outline=(132, 88, 18, 255), width=5 * s)
+    draw.ellipse([16 * s, 16 * s, 80 * s, 80 * s], outline=(255, 228, 138, 255), width=4 * s)
+    draw.rectangle([35 * s, 35 * s, 61 * s, 61 * s], fill=(96, 62, 20, 255), outline=(255, 228, 138, 255),
+                   width=4 * s)
+    return image.resize((96, 96), Image.LANCZOS)
+
+
 class Guest:
     def __init__(self, spirit, node, seat, born, phase):
         self.spirit, self.node, self.seat, self.born, self.phase = spirit, node, seat, born, phase
@@ -114,10 +137,19 @@ class Guest:
         self.landed = False
         self.order = None               # "sushi" or "drink"
         self.ordered_at = 0.0
-        self.slot = self.dish = self.cloud = None
+        self.served_at = None           # when the food arrived
+        self.meal = self.cloud = None
+        self.popped_at = 0.0            # when the cloud last changed, for its little bounce
         self.leaving = None
         self.yaw = 0.0
         self.next_blink = born + 2.5
+
+
+class Item:
+    """One finished dish waiting on the counter."""
+
+    def __init__(self, kind, node, slot, born):
+        self.kind, self.node, self.slot, self.born = kind, node, slot, born
 
 
 class Particle:
@@ -134,16 +166,25 @@ class Guests(DirectObject):
         super().__init__()
         self.base, self.renderer = base, renderer
         self.seats = extras["seats"]            # (x, y, z, yaw)
-        self.slots = extras["slots"]            # (x, y, z) places on the counter
+        self.places = extras["places"]          # (x, y, z) where each seat's food is set down
+        self.stools = extras["stools"]          # seats that face the counter
+        self.counter = extras["counter"]        # kind -> (x, y, z) places for finished dishes
         self.door, self.bell = extras["door"], extras["bell"]
+        self.title_font = title_font
         self.rng = np.random.default_rng()
         self.now = 0.0
+        self.enabled = True                     # False while the game is paused
         self.guests = []
         self.taken = {}                         # seat -> guest
-        self.used = {}                          # counter place -> guest
-        self.picked = None                      # the guest whose dish is marked
+        self.items = []                         # dishes on the counter
+        self.used = {}                          # (kind, index) -> dish
+        self.picked = None                      # the dish in hand
+        self.coins = self.served = 0
+        self.paid_at = -100.0
         self.particles = []
+        self.floaters = []                      # "+10" rising from a guest
         self.deck = []
+        self.first_deal = True
         self.rung_at = -100.0
         self.pressed = {}
 
@@ -158,10 +199,12 @@ class Guests(DirectObject):
         self.prototypes = {spirit.name: self._spirit_model(spirit) for spirit in self.spirits}
         self.dish_models = {"sushi": [self._dish_model(dishes.sushi())],
                             "drink": [self._dish_model(dishes.drink(c)) for c in dishes.DRINK_COLOURS]}
-        self.cloud_textures = {
-            key: make_texture("cloud", np.asarray(cloud_picture(*key))[::-1].copy())
-            for key in ((order, picked, leaning) for order in WANTS for picked in (False, True)
-                        for leaning in (False, True))}
+        keys = [(order, picked, leaning) for order in WANTS for picked in (False, True) for leaning in (False, True)]
+        keys += [("happy", False, leaning) for leaning in (False, True)]
+        self.cloud_textures = {key: make_texture("cloud", np.asarray(cloud_picture(*key))[::-1].copy())
+                               for key in keys}
+        self.chef = Chef(extras["stations"], self.root, self._build,
+                         lambda point, size: self._poof(point, (1.0, 0.62, 0.25), size))
 
         self.welcome_ring = self._ring()
         self.welcome_ring.set_pos(self.door[0], self.door[1], self.door[2] + 0.015)
@@ -192,6 +235,7 @@ class Guests(DirectObject):
         self._build(builder, food)
         food.set_bin("fixed", 31)
         outline = model.attach_new_node(make_geom_node("outline", outline_mesh(builder)))
+        outline.set_name("outline")
         outline.set_shader(self._outline_shader, 10)
         outline.set_attrib(CullFaceAttrib.make_reverse(), 10)
         outline.set_depth_test(False)           # drawn first, so the food covers its middle
@@ -219,9 +263,37 @@ class Guests(DirectObject):
         button.bind(DGG.EXIT, lambda event: face.clear_color_scale())
         self.button = button
 
+        # the takings, under the pause and exit buttons
+        self.wallet = self.base.a2dTopRight.attach_new_node("wallet")
+        panel(self.wallet, -0.60, -0.05, -0.345, -0.185, sort=-1)
+        coin = CardMaker("coin")
+        coin.set_frame(-0.056, 0.056, -0.056, 0.056)
+        icon = self.wallet.attach_new_node(coin.generate())
+        icon.set_texture(make_texture("coin", np.asarray(coin_picture())[::-1].copy()))
+        icon.set_transparency(TransparencyAttrib.M_alpha)
+        icon.set_pos(-0.512, 0, -0.265)
+        self.coin_text = OnscreenText("0", parent=self.wallet, pos=(-0.43, -0.276), scale=0.085, fg=INK,
+                                      font=title_font, align=TextNode.A_left, mayChange=True)
+        self.tally_text = OnscreenText("coins", parent=self.wallet, pos=(-0.43, -0.322), scale=0.032, fg=FADED,
+                                       font=body_font, align=TextNode.A_left, mayChange=True)
+
+        # how far the chef has got, above his head
+        self.progress = self.hud.attach_new_node("progress")
+        for name, colour, frame, sort in (("back", (0.16, 0.09, 0.05, 0.86), (-0.082, 0.082, -0.015, 0.015), 0),
+                                          ("fill", (1.0, 0.76, 0.24, 1.0), (0.0, 0.152, -0.008, 0.008), 1)):
+            card = CardMaker(name)
+            card.set_frame(*frame)
+            bar = self.progress.attach_new_node(card.generate(), sort)
+            bar.set_color(*colour)
+            bar.set_transparency(TransparencyAttrib.M_alpha)
+            if name == "fill":
+                bar.set_x(-0.076)
+                self.progress_fill = bar
+        self.progress.hide()
+
         self.toast_holder = self.base.a2dBottomCenter.attach_new_node("toast-holder")
         self.toast = self.toast_holder.attach_new_node("toast")
-        panel(self.toast, -0.56, 0.56, 0.23, 0.32)
+        panel(self.toast, -0.66, 0.66, 0.23, 0.32)
         self.toast_text = OnscreenText("", parent=self.toast, pos=(0, 0.262), scale=0.042, fg=INK, font=body_font,
                                        align=TextNode.A_center, mayChange=True)
         self.toast.set_transparency(TransparencyAttrib.M_alpha)
@@ -229,7 +301,7 @@ class Guests(DirectObject):
         self.toast_until = 0.0
 
     def show_ui(self, visible):
-        for node in (self.hud, self.button_card, self.toast_holder):
+        for node in (self.hud, self.button_card, self.toast_holder, self.wallet):
             node.show() if visible else node.hide()
 
     def _say(self, text, seconds=3.2):
@@ -249,9 +321,20 @@ class Guests(DirectObject):
         face.set_transparency(TransparencyAttrib.M_alpha)
         return node
 
+    def _refresh_clouds(self):
+        """A green rim on the clouds of everyone who wants the dish in hand."""
+        for guest in self.guests:
+            if guest.cloud is None or guest.served_at is not None:
+                continue
+            marked = self.picked is not None and self.picked.kind == guest.order
+            key = guest.order, marked, guest.seat in self.stools
+            guest.cloud.find("face").set_texture(self.cloud_textures[key], 1)
+
     # --------------------------------------------------------------- guests --
     def summon(self):
         """Call one guest in at the door. Returns it, or None if the house is full."""
+        if not self.enabled:
+            return None
         free = [i for i in range(len(self.seats)) if i not in self.taken]
         self.rung_at = self.now
         if not free:
@@ -259,7 +342,12 @@ class Guests(DirectObject):
             return None
         seat = int(self.rng.choice(free))
         if not self.deck:                       # everyone visits once before anyone repeats
-            self.deck = [int(i) for i in self.rng.permutation(len(self.spirits))]
+            order = [int(i) for i in self.rng.permutation(len(self.spirits))]
+            if self.first_deal:                 # the newest faces are among the first through the door
+                others = [i for i in order if i not in spirits.NEWCOMERS]
+                order = others[:-1] + list(spirits.NEWCOMERS) + others[-1:]
+                self.first_deal = False
+            self.deck = order                   # dealt from the end
         spirit = self.spirits[self.deck.pop()]
         node = self.prototypes[spirit.name].copy_to(self.root)
         node.set_pos(*self.door)
@@ -270,24 +358,31 @@ class Guests(DirectObject):
         self._poof(self.door, spirit.accent, 0.6, smoke=False)
         return guest
 
+    def seat_position(self, guest):
+        """Where the guest sits: big ones keep back from the table."""
+        x, y, z, yaw = self.seats[guest.seat]
+        back = guest.spirit.setback
+        if back:
+            turn = np.radians(yaw)
+            x = min(x + back * np.sin(turn), 6.55)
+            y = min(y - back * np.cos(turn), 5.6)
+        return float(x), float(y), z
+
     def send_home(self, guest):
-        if guest.leaving is not None or not guest.landed:
+        if not self.enabled or guest.leaving is not None or not guest.landed:
             return
-        x, y, z, _ = self.seats[guest.seat]
+        x, y, z = self.seat_position(guest)
         self._poof((x, y, z + 0.25), guest.spirit.accent, 0.9)
         self.taken.pop(guest.seat, None)
-        if guest.dish is not None:
-            px, py, pz = self.slots[guest.slot]
-            self._poof((px, py, pz + 0.1), guest.spirit.accent, 0.45)
-            guest.dish.remove_node()
-            guest.dish = None
-            self.used.pop(guest.slot, None)
+        if guest.meal is not None:
+            guest.meal.remove_node()
+            guest.meal = None
         if guest.cloud is not None:
             guest.cloud.remove_node()
             guest.cloud = None
-        if self.picked is guest:
-            self.picked = None
         guest.leaving = self.now
+        if guest.order and guest.served_at is None:
+            self._clear_surplus(guest.order)
 
     def _viewer_yaw(self, x, y):
         """The heading that faces the camera from (x, y)."""
@@ -295,8 +390,8 @@ class Guests(DirectObject):
         return float(np.degrees(np.arctan2(x - camera.x, camera.y - y)))
 
     def _looking_yaw(self, seat):
-        x, y, z, yaw = self.seats[seat]
-        most = 112.0 if z > 0.7 else MAX_TURN           # a round stool lets them swivel further
+        x, y, _, yaw = self.seats[seat]
+        most = 112.0 if seat in self.stools else MAX_TURN       # a round stool lets them swivel further
         return yaw + float(np.clip(wrap(self._viewer_yaw(x, y) - yaw), -most, most))
 
     def _animate(self, guest, dt):
@@ -316,7 +411,7 @@ class Guests(DirectObject):
             guest.node.set_h(self._viewer_yaw(self.door[0], self.door[1]) + 360.0 * (1 - turn) ** 2)
             return
 
-        x, y, z, _ = self.seats[guest.seat]
+        x, y, z = self.seat_position(guest)
         if not guest.landed:                    # poof: here one moment, seated the next
             guest.landed = True
             guest.yaw = self._looking_yaw(guest.seat)
@@ -326,8 +421,8 @@ class Guests(DirectObject):
         squash = 1.0 - 0.42 * np.exp(-6.5 * since) * np.cos(19.0 * since)
         breathe = 1.0 + 0.018 * np.sin(2.3 * self.now + guest.phase)
         hop = 0.0
-        if guest.order and self.now - guest.ordered_at < 0.34:
-            hop = 0.09 * np.sin(np.pi * (self.now - guest.ordered_at) / 0.34)
+        if guest.order and self.now - guest.popped_at < 0.34:
+            hop = 0.09 * np.sin(np.pi * (self.now - guest.popped_at) / 0.34)
         float_by = spirit.hover + (0.022 * np.sin(1.7 * self.now + guest.phase) if spirit.hover else 0.0)
         wide = 1.0 / np.sqrt(squash)
         guest.node.set_pos(x, y, z + float_by + hop)
@@ -341,64 +436,167 @@ class Guests(DirectObject):
 
         if guest.order is None and age >= ORDER:
             self._place_order(guest)
+        if guest.served_at is not None:
+            self._eat(guest)
 
     def _place_order(self, guest):
         guest.order = "sushi" if self.rng.random() < 0.5 else "drink"
-        guest.ordered_at = self.now
-        slot = self._free_place(guest.seat)
-        if slot is not None:
-            guest.slot = slot
-            self.used[slot] = guest
-            models = self.dish_models[guest.order]
-            guest.dish = models[int(self.rng.integers(len(models)))].copy_to(self.root)
-            x, y, z = self.slots[guest.slot]
-            guest.dish.set_pos(x, y, z)
-            guest.dish.set_h(self.rng.uniform(-8, 8))
-            guest.dish.set_scale(0.001)
-            self._poof((x, y, z + 0.1), guest.spirit.accent, 0.5)
-        guest.cloud = self._cloud(guest.order, self.at_counter(guest.seat))
+        guest.ordered_at = guest.popped_at = self.now
+        guest.cloud = self._cloud(guest.order, guest.seat in self.stools)
+        self._refresh_clouds()
         self._say(f"{guest.spirit.name} the {guest.spirit.kind} would like {WANTS[guest.order]}.")
 
-    def at_counter(self, seat):
-        """True for the stools, which face the counter."""
-        x, y = self.seats[seat][:2]
-        return y > 2.0 and x < 0.7
+    def _eat(self, guest):
+        """Nod over the food, then leave happy."""
+        since = self.now - guest.served_at
+        if since >= EAT_TIME:
+            x, y, z = self.places[guest.seat]
+            self._poof((x, y, z + 0.1), guest.spirit.accent, 0.45)
+            self.send_home(guest)
+            return
+        nod = max(0.0, np.sin(9.0 * since))
+        guest.node.set_p(-7.0 * nod)
+        guest.eyes.set_sz(0.16 if nod > 0.45 else 1.0)          # eyes closing with pleasure
+        guest.meal.set_scale(DISH_SCALE * (1.0 - 0.4 * since / EAT_TIME))
 
-    def _free_place(self, seat):
-        """Stool guests get their dish just to their right; other dishes are spread out."""
-        free = [i for i in range(len(self.slots)) if i not in self.used]
-        if not free:
-            return None
-        if self.at_counter(seat):               # beside their cloud, not behind it
-            x = self.seats[seat][0] + 0.45
-            return min(free, key=lambda i: abs(self.slots[i][0] - x) + 0.1 * abs(self.slots[i][1] - 3.37))
+    # -------------------------------------------------------------- kitchen --
+    def waiting(self):
+        """Guests whose order has not arrived yet, longest waiting first."""
+        return sorted((g for g in self.guests if g.order and g.served_at is None and g.leaving is None),
+                      key=lambda g: g.ordered_at)
 
-        stools = [self.seats[s][0] for s in range(len(self.seats)) if self.at_counter(s)]
+    def _wanted(self, kind):
+        """More guests are waiting for `kind` than there are on the counter."""
+        return sum(g.order == kind for g in self.waiting()) > sum(item.kind == kind for item in self.items)
 
-        def room(i):
-            here = self.slots[i]
-            score = min([1.2] + [np.hypot(here[0] - self.slots[j][0], here[1] - self.slots[j][1])
-                                 for j in self.used])
-            if any(-0.6 < here[0] - x < 0.1 for x in stools):
-                score -= 2.0                    # would hide behind a stool guest's cloud
-            elif here[1] < 3.5 and any(abs(here[0] - x - 0.45) < 0.15 for x in stools):
-                score -= 1.0                    # keep for that stool guest
-            return score
+    def _free_slot(self, kind):
+        """The first free place for a dish of this kind, in the open if there is one."""
+        free = [i for i in range(len(self.counter[kind])) if (kind, i) not in self.used]
+        # The thought cloud of a guest on a stool hangs over the counter behind, a little to the left.
+        stools = [self.seats[seat][0] for seat in self.taken if seat in self.stools]
+        return min(free, key=lambda i: any(-0.6 < self.counter[kind][i][0] - x < 0.1 for x in stools),
+                   default=None)
 
-        return max(free, key=lambda i: room(i) + 0.2 * self.rng.random())
+    def next_job(self):
+        """The kind the chef should make next: for whoever has waited longest with nothing coming."""
+        spare = {kind: sum(item.kind == kind for item in self.items) for kind in WANTS}
+        for guest in self.waiting():
+            if spare[guest.order]:
+                spare[guest.order] -= 1
+            elif self._free_slot(guest.order) is not None:
+                return guest.order
+        return None
 
-    def pick(self, guest):
-        """Mark one dish: its outline turns green and the others stay white."""
-        self.picked = None if self.picked is guest else guest
-        for other in self.guests:
-            if other.dish is None:
-                continue
-            marked = other is self.picked
-            other.dish.find("outline").set_color_scale(OUTLINE_PICKED if marked else OUTLINE_IDLE)
-            key = other.order, marked, self.at_counter(other.seat)
-            other.cloud.find("face").set_texture(self.cloud_textures[key], 1)
+    def _run_kitchen(self):
+        chef = self.chef
+        if chef.kind and not self._wanted(chef.kind):   # whoever wanted it has gone
+            chef.stop()
+        if chef.state == "idle":
+            kind = self.next_job()
+            if kind:
+                chef.start(kind, self.now)
+        x, y, _ = chef.position
+        made = chef.update(self.now, self._viewer_yaw(x, y))
+        if made and self._wanted(made):
+            self._put_on_counter(made)
+
+    def _put_on_counter(self, kind):
+        index = self._free_slot(kind)
+        if index is None:
+            return
+        models = self.dish_models[kind]
+        node = models[int(self.rng.integers(len(models)))].copy_to(self.root)
+        x, y, z = self.counter[kind][index]
+        node.set_pos(x, y, z)
+        node.set_h(self.rng.uniform(-8, 8))
+        node.set_scale(0.001)
+        item = Item(kind, node, (kind, index), self.now)
+        self.items.append(item)
+        self.used[item.slot] = item
+        self._poof((x, y, z + 0.1), (1.0, 0.85, 0.5), 0.5)
+        hint = " Click it, then the guest." if not self.served else ""
+        self._say(f"Chef Kitsu: {'sushi' if kind == 'sushi' else 'your drink'} is up!{hint}")
+
+    def _take_off_counter(self, item):
+        self.items.remove(item)
+        self.used.pop(item.slot, None)
+        if self.picked is item:
+            self.picked = None
+
+    def _clear_surplus(self, kind):
+        """A guest left unserved: clear away a dish that nobody is waiting for now."""
+        wanted = sum(g.order == kind for g in self.waiting())
+        spare = [item for item in self.items if item.kind == kind]
+        while len(spare) > wanted:
+            item = next((i for i in reversed(spare) if i is not self.picked), spare[-1])
+            spare.remove(item)
+            self._take_off_counter(item)
+            x, y, z = item.node.get_pos()
+            self._poof((x, y, z + 0.1), (0.9, 0.9, 0.9), 0.4)
+            item.node.remove_node()
+        self._refresh_clouds()
+
+    # -------------------------------------------------------------- serving --
+    def pick(self, item):
+        """Take hold of one dish: its outline turns green and the others stay white."""
+        if not self.enabled:
+            return
+        self.picked = None if self.picked is item else item
+        for other in self.items:
+            other.node.find("outline").set_color_scale(OUTLINE_PICKED if other is self.picked else OUTLINE_IDLE)
+        self._refresh_clouds()
         if self.picked:
-            self._say(f"{guest.spirit.name}'s {'sushi' if guest.order == 'sushi' else 'drink'}")
+            self._say(f"Now click a guest who wants {WANTS[item.kind]}.")
+
+    def serve(self, guest):
+        """Take the dish in hand to `guest`, who pays for it. Returns True if it was served."""
+        if not self.enabled or guest.order is None or guest.served_at is not None or guest.leaving is not None:
+            return False
+        item, name = self.picked, guest.spirit.name
+        if item is None:
+            if any(i.kind == guest.order for i in self.items):
+                self._say(f"{name} would like {WANTS[guest.order]}: click it on the counter first.")
+            else:
+                self._say(f"Chef Kitsu is still making {name}'s {guest.order}.")
+            return False
+        if item.kind != guest.order:
+            self._say(f"{name} asked for {WANTS[guest.order]}, not {WANTS[item.kind]}.")
+            return False
+
+        self._take_off_counter(item)
+        x, y, z = item.node.get_pos()
+        self._poof((x, y, z + 0.1), guest.spirit.accent, 0.45)
+        node = item.node
+        node.find("outline").remove_node()
+        x, y, z = self.places[guest.seat]
+        node.set_pos(x, y, z)
+        node.set_scale(DISH_SCALE)
+        self._poof((x, y, z + 0.1), guest.spirit.accent, 0.55)
+
+        guest.meal, guest.served_at = node, self.now
+        price = PRICES[item.kind]
+        self.coins += price
+        self.served += 1
+        self.paid_at = self.now
+        self._float_coins(guest, price)
+        guest.popped_at = self.now
+        guest.cloud.find("face").set_texture(self.cloud_textures["happy", False, guest.seat in self.stools], 1)
+        self._refresh_clouds()
+        self._say(f"{name} pays {price} coins. Thank you!")
+        return True
+
+    def _float_coins(self, guest, amount):
+        text = TextNode("coins")
+        text.set_text(f"+{amount}")
+        text.set_font(self.title_font)
+        text.set_align(TextNode.A_center)
+        text.set_text_color(1.0, 0.83, 0.22, 1.0)
+        text.set_shadow(0.07, 0.07)
+        text.set_shadow_color(0.22, 0.10, 0.01, 1.0)
+        node = self.hud.attach_new_node(text, 50)
+        node.set_scale(0.095)
+        x, y, z = self.seat_position(guest)
+        self.floaters.append((node, (x, y, z + guest.spirit.height + guest.spirit.hover), self.now))
 
     # -------------------------------------------------------------- clicking --
     def _project(self, point):
@@ -407,12 +605,16 @@ class Guests(DirectObject):
         spot = Point2()
         return spot if self.base.camLens.project(local, spot) else None
 
+    def _on_screen(self, spot):
+        """A render2d position in aspect2d's units."""
+        return self.base.aspect2d.get_relative_point(self.base.render2d, Point3(spot[0], 0, spot[1]))
+
     def _pixels(self, a, b):
         win = self.base.win
         return float(np.hypot((a[0] - b[0]) * win.get_x_size() / 2, (a[1] - b[1]) * win.get_y_size() / 2))
 
     def _nearest(self, mouse, targets):
-        """targets: (thing, centre, top, smallest reach in pixels). The closest one under the mouse."""
+        """targets: (thing, centre, top, smallest reach in pixels). (distance, thing) under the mouse."""
         best = None
         for thing, centre, top, least in targets:
             middle, upper = self._project(centre), self._project(top)
@@ -421,46 +623,72 @@ class Guests(DirectObject):
             distance = self._pixels(middle, mouse)
             if distance <= max(least, 1.3 * self._pixels(middle, upper)) and (best is None or distance < best[0]):
                 best = (distance, thing)
-        return best[1] if best else None
+        return best
 
-    def dish_at(self, mouse):
+    def _item_near(self, mouse):
         targets = []
-        for guest in self.guests:
-            if guest.dish is not None:
-                x, y, z = self.slots[guest.slot]
-                targets.append((guest, (x, y, z + 0.11), (x, y, z + 0.29), 20.0))
+        for item in self.items:
+            x, y, z = item.node.get_pos()
+            targets.append((item, (x, y, z + 0.11), (x, y, z + 0.29), 22.0))
         return self._nearest(mouse, targets)
+
+    def _guest_near(self, mouse, waiting_only=False):
+        """(distance, guest) under the mouse. A click on a thought cloud counts as its guest.
+
+        `waiting_only` looks past guests who have their food, so their clouds take no clicks.
+        """
+        present = [g for g in self.guests if g.landed and g.leaving is None
+                   and not (waiting_only and (g.order is None or g.served_at is not None))]
+        camera = self.base.camera.get_pos(self.base.render)
+        point = self._on_screen(mouse)
+        for guest in sorted(present, key=lambda g: (Point3(*self.seats[g.seat][:3]) - camera).length()):
+            if guest.cloud is None or guest.cloud.is_hidden():
+                continue
+            bounds = guest.cloud.get_tight_bounds(self.base.aspect2d)
+            if bounds and bounds[0].x <= point.x <= bounds[1].x and bounds[0].z <= point.z <= bounds[1].z:
+                return 0.0, guest
+        targets = []
+        for guest in present:
+            x, y, z = self.seat_position(guest)
+            middle = z + guest.spirit.height / 2
+            targets.append((guest, (x, y, middle), (x, y, middle + guest.spirit.height * 0.45), 18.0))
+        return self._nearest(mouse, targets)
+
+    def item_at(self, mouse):
+        found = self._item_near(mouse)
+        return found[1] if found else None
 
     def guest_at(self, mouse):
-        targets = []
-        for guest in self.guests:
-            if guest.landed and guest.leaving is None:
-                x, y, z, _ = self.seats[guest.seat]
-                middle = z + guest.spirit.height / 2
-                targets.append((guest, (x, y, middle), (x, y, middle + guest.spirit.height * 0.45), 18.0))
-        return self._nearest(mouse, targets)
+        found = self._guest_near(mouse)
+        return found[1] if found else None
 
     def door_at(self, mouse):
         dx, dy, dz = self.door
         bx, by, bz = self.bell
-        return self._nearest(mouse, [("door", (dx, dy, dz), (dx, dy, dz + 0.4), 22.0),
-                                     ("bell", (bx, by, bz), (bx, by, bz + 0.2), 18.0)])
+        found = self._nearest(mouse, [("door", (dx, dy, dz), (dx, dy, dz + 0.4), 22.0),
+                                      ("bell", (bx, by, bz), (bx, by, bz + 0.2), 18.0)])
+        return found[1] if found else None
 
     def click(self, mouse, button="mouse1"):
-        if button == "mouse1":
-            guest = self.dish_at(mouse)
-            if guest:
-                self.pick(guest)
-            elif self.door_at(mouse):
-                self.summon()
-        else:
+        if not self.enabled:
+            return
+        if button != "mouse1":
             guest = self.guest_at(mouse)
             if guest:
                 self.send_home(guest)
+            return
+        item, guest = self._item_near(mouse), self._guest_near(mouse, waiting_only=True)
+        # Empty-handed, a dish comes first. With one in hand, a guest wins over a dish further off.
+        if item and (self.picked is None or not guest or item[0] < guest[0]):
+            self.pick(item[1])
+        elif guest:
+            self.serve(guest[1])
+        elif self.door_at(mouse):
+            self.summon()
 
     def _press(self, button):
         watcher = self.base.mouseWatcherNode
-        if watcher.has_mouse() and not watcher.is_over_region():
+        if self.enabled and watcher.has_mouse() and not watcher.is_over_region():
             self.pressed[button] = Point2(watcher.get_mouse())
         else:
             self.pressed.pop(button, None)
@@ -552,9 +780,9 @@ class Guests(DirectObject):
         self.root.set_shader_input("outline_width", max(2.0, self.base.win.get_y_size() / 330.0))
         for guest in list(self.guests):
             self._animate(guest, dt)
-        for guest in self.guests:
-            if guest.dish is not None:
-                guest.dish.set_scale(max(0.001, ease_out_back((now - guest.ordered_at) / 0.3)) * DISH_SCALE)
+        self._run_kitchen()
+        for item in self.items:
+            item.node.set_scale(max(0.001, ease_out_back((now - item.born) / 0.3)) * DISH_SCALE)
         self._update_particles()
 
         flare = np.exp(-4.0 * max(0.0, now - self.rung_at))
@@ -569,6 +797,11 @@ class Guests(DirectObject):
         if line != self.seat_line.getText():
             self.seat_line.setText(line)
 
+        if str(self.coins) != self.coin_text.getText():
+            self.coin_text.setText(str(self.coins))
+            self.tally_text.setText(f"coins  ·  {self.served} served")
+        self.coin_text.setScale(0.085 * (1.0 + 0.3 * np.exp(-7.0 * max(0.0, self.now - self.paid_at))))
+
         if self.toast_until:
             left = self.toast_until - self.now
             if left <= 0:
@@ -581,15 +814,37 @@ class Guests(DirectObject):
         clouds = [g for g in self.guests if g.cloud is not None]
         clouds.sort(key=lambda g: -(Point3(*self.seats[g.seat][:3]) - camera).length())
         for depth, guest in enumerate(clouds):          # nearer clouds lie on top
-            x, y, z, _ = self.seats[guest.seat]
-            aside = 0.24 if self.at_counter(guest.seat) else 0.0     # clear of the dish behind
+            x, y, z = self.seat_position(guest)
+            aside = 0.24 if guest.seat in self.stools else 0.0       # clear of the counter behind
             spot = self._project((x - aside, y, z + guest.spirit.height + guest.spirit.hover + 0.06 - aside / 3))
             if spot is None:
                 guest.cloud.hide()
                 continue
             guest.cloud.show()
             guest.cloud.reparent_to(self.hud, depth)
-            guest.cloud.set_pos(self.base.aspect2d.get_relative_point(self.base.render2d, Point3(spot.x, 0, spot.y)))
+            guest.cloud.set_pos(self._on_screen(spot))
             away = (Point3(x, y, z) - camera).length()
             size = float(np.clip((28.0 / away) ** 0.4, 0.72, 1.04))        # smaller when far off
-            guest.cloud.set_scale(size * max(0.001, ease_out_back((self.now - guest.ordered_at) / 0.3)))
+            guest.cloud.set_scale(size * max(0.001, ease_out_back((self.now - guest.popped_at) / 0.3)))
+
+        for floater in list(self.floaters):
+            node, point, born = floater
+            age = self.now - born
+            spot = self._project(point)
+            if age > 1.5 or spot is None:
+                node.remove_node()
+                self.floaters.remove(floater)
+                continue
+            rise = 0.1 + 0.16 * (1.0 - (1.0 - min(1.0, age / 1.5)) ** 2)
+            where = self._on_screen(spot)
+            node.set_pos(where.x, 0, where.z + rise)
+            node.set_alpha_scale(min(1.0, (1.5 - age) / 0.5))
+
+        chef = self.chef
+        spot = self._project((*chef.position[:2], 2.42)) if chef.state == "cooking" else None
+        if spot is None:
+            self.progress.hide()
+        else:
+            self.progress.show()
+            self.progress.set_pos(self._on_screen(spot))
+            self.progress_fill.set_sx(max(0.02, chef.progress))
