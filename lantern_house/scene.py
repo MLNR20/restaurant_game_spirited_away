@@ -34,7 +34,7 @@ def slab(b, material, x0, x1, y0, y1, z0, z1, colour=(255, 255, 255), bevel=0.01
 # -------------------------------------------------------- what the game needs --
 def new_extras(views):
     """What a shop tells the game about itself, besides its shape."""
-    return {"views": views, "seats": [], "places": [], "stools": set(), "counter": {"sushi": [], "drink": []},
+    return {"views": views, "seats": [], "places": [], "stools": set(), "counter": {},
             "stations": {}, "steam": [], "fireflies": [], "pond": None, "leaves": None, "door": None, "bell": None}
 
 
@@ -47,8 +47,39 @@ def add_seat(extras, seat, place, stool=False):
 
 
 def chef_station(b, kind, x, y=3.83, top=1.13):
-    """The chef's things at the back of the counter: a board for sushi, or the makings of a drink."""
-    if kind == "sushi":
+    """The chef's things at the back of the counter: a sushi board, a soup pot or the makings of a drink."""
+    if kind == "miso":
+        cy, hob = y + 0.02, top + 0.058                     # the middle of the stovetop, and its plate
+        slab(b, "metal", x - 0.19, x + 0.19, cy - 0.13, cy + 0.13, top, top + 0.05, (178, 176, 180), bevel=0.012)
+        slab(b, "black_lacquer", x - 0.172, x + 0.172, cy - 0.112, cy + 0.112, top + 0.048, hob, (28, 24, 24),
+             bevel=0.003)
+        for dx in (-0.1, 0.0, 0.1):                                             # knobs on the front
+            b.sphere("black_lacquer", (x + dx, cy - 0.134, top + 0.025), (0.019, 0.014, 0.019), (26, 22, 22),
+                     segments=12, rings=8)
+            b.sphere("brass", (x + dx, cy - 0.148, top + 0.031), 0.005, (240, 198, 118), segments=8, rings=6)
+        b.torus("metal", (x, cy, hob + 0.006), 0.118, 0.008, (96, 90, 86), segments=32, sides=6)
+        for k in range(4):                                                      # the grate
+            a = (k + 0.5) * np.pi / 2
+            b.tube("black_lacquer", [(x + np.cos(a) * r, cy + np.sin(a) * r, z) for r, z in
+                                     ((0.128, hob), (0.12, hob + 0.027), (0.06, hob + 0.027))], 0.009,
+                   (34, 30, 30), segments=6)
+        for k in range(14):                                                     # a low gas flame
+            a = k * 2 * np.pi / 14
+            b.cylinder("flame", (x + np.cos(a) * 0.104, cy + np.sin(a) * 0.104, hob), 0.011, 0.028,
+                       (255, 128, 34) if k % 2 else (96, 150, 255), top_radius=0.001, segments=8, bevel=0)
+        b.light((x, cy - 0.17, hob + 0.03), (1.0, 0.46, 0.14), 0.35, 0.8, flicker=0.25)
+        pot = hob + 0.027                                                       # standing on the grate
+        b.lathe("metal", [(0, 0), (0.095, 0), (0.125, 0.03), (0.13, 0.115), (0.142, 0.128), (0.118, 0.132),
+                          (0.112, 0.08), (0, 0.08)], (x, cy, pot), (196, 124, 80), segments=32)
+        b.cylinder("ceramic", (x, cy, pot + 0.106), 0.114, 0.006, (214, 150, 64), segments=28, bevel=0.002)
+        for dx, dy in ((-0.04, 0.02), (0.03, -0.035), (0.045, 0.04)):
+            b.box("fabric", (x + dx, cy + dy, pot + 0.114), (0.03, 0.03, 0.016), (250, 244, 222), bevel=0.006)
+        for side in (-1, 1):
+            b.torus("metal", (x + side * 0.15, cy, pot + 0.11), 0.024, 0.006, (140, 96, 64), segments=12, sides=6)
+        for k in range(4):                                                  # empty bowls, stacked
+            b.lathe("ceramic", [(0, 0), (0.03, 0), (0.058, 0.03), (0.062, 0.042), (0.05, 0.04), (0, 0.02)],
+                    (x + 0.29, y + 0.06, top + k * 0.018), (130, 30, 24), segments=22)
+    elif kind == "sushi":
         slab(b, "hinoki", x - 0.23, x + 0.23, y - 0.11, y + 0.14, top, top + 0.032, (255, 232, 194), bevel=0.01)
         b.box("metal", (x + 0.08, y - 0.055, top + 0.04), (0.2, 0.045, 0.006), (210, 214, 222), bevel=0.002)
         b.box("walnut", (x - 0.075, y - 0.055, top + 0.044), (0.11, 0.03, 0.022), bevel=0.006)
@@ -291,11 +322,14 @@ def kitchen(b, extras):
         props.candle_lamp(b, x, 3.90, top)
 
     # The chef's two stations, and where finished dishes wait along the counter
-    for kind, x, waiting in (("sushi", -3.9, (-3.35, -4.45, -3.0, -4.8, -2.65, -5.15)),
-                             ("drink", -1.7, (-1.15, -2.2, -0.75, -0.4, -0.05, 0.3))):
+    for kind, x, waiting in (("sushi", -3.9, (-3.5, -4.45, -4.8, -5.15)),
+                             ("miso", -2.8, (-2.35, -3.16, -2.02)),
+                             ("drink", -1.7, (-1.15, -0.75, -0.38, -0.02, 0.34))):
         chef_station(b, kind, x, top=top)
         extras["stations"][kind] = (x, 4.36)
         extras["counter"][kind] = [(at, 3.70, top) for at in waiting]
+        if kind == "miso":
+            extras["steam"].append((x, 3.85, top + 0.25))
 
     # Back bench with cupboard doors
     slab(b, "walnut", -6.75, 0.85, 5.32, 6.0, 0.0, 0.90, (185, 155, 138), bevel=0.02)

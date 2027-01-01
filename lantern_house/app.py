@@ -1,4 +1,4 @@
-"""The game window: the title screen, the loading screen, then the game."""
+"""The game window: the title screen, the loading screen, then the levels."""
 
 import sys
 import time
@@ -16,8 +16,10 @@ from . import scene, small_shop, textures
 from .camera import OrbitCamera
 from .effects import Effects
 from .guests import Guests
+from .levels import LEVELS
 from .renderer import Renderer, make_texture
-from .title import LoadingScreen, PauseMenu, TitleScreen
+from .sounds import Sounds
+from .title import LevelCard, LoadingScreen, PauseMenu, TitleScreen
 
 INK = (0.20, 0.13, 0.09, 1.0)
 FADED = (0.17, 0.11, 0.075, 1.0)
@@ -33,7 +35,12 @@ class LanternHouse(ShowBase):
         self.title_font = self._font("georgia.ttf")
         self.body_font = self._font("segoeui.ttf")
         self.title_screen = self.loading_screen = self.pause_menu = None
+        self.sounds = Sounds(self)
         self.paused = False
+        # The game is played in levels. With --shop or --shot there are none: just a room.
+        free = options.shot or getattr(options, "shop", None)
+        self.level_index = None if free else getattr(options, "level", 1) - 1
+        self.total = 0                  # coins earned on the levels passed so far
         self.accept("escape", sys.exit)                 # pauses instead, once the game is running
 
         if options.shot or getattr(options, "skip_title", False):
@@ -60,15 +67,19 @@ class LanternHouse(ShowBase):
         time.sleep(0.012)                       # leave the worker threads room to run
         return task.cont
 
+    def _shop_name(self):
+        if self.level_index is None:
+            return getattr(self.options, "shop", None) or "small"
+        return LEVELS[self.level_index].shop
+
     def _build(self):
         """Put the shop together, yielding the fraction done between the slow parts."""
         started = time.perf_counter()
         pool = ThreadPoolExecutor(8)
         # Modelling and painting are plain Python and NumPy, so they run off the main
         # thread and the loading screen keeps moving.
-        # The game starts in the small shop; the full restaurant is kept for later levels.
-        shop = scene if getattr(self.options, "shop", "small") == "full" else small_shop
-        room = pool.submit(shop.build)
+        self.shop = self._shop_name()
+        room = pool.submit((scene if self.shop == "full" else small_shop).build)
         while not room.done():
             yield min(0.3, 0.02 + (time.perf_counter() - started) * 0.12)
         builder, extras = room.result()
@@ -83,24 +94,50 @@ class LanternHouse(ShowBase):
         yield 0.92
         self.effects = Effects(self.renderer, extras)
         self.orbit = OrbitCamera(self, extras["views"], self.options.view)
-        self.guests = Guests(self, self.renderer, extras, self.title_font, self.body_font, self._panel)
+        self.guests = Guests(self, self.renderer, extras, self.title_font, self.body_font, self._panel,
+                             self.sounds)
         print(f"Built {builder.triangle_count():,} triangles and {len(builder.lights)} lights "
               f"in {time.perf_counter() - started:.1f} s")
         self._build_hud(extras)
         self.pause_menu = PauseMenu(self, on_resume=self.toggle_pause, on_exit=self.userExit)
+        self.card = LevelCard(self)
+        self.state, self.finished_at = "playing", None  # or "intro" and "result", while a card is up
+        self.paused = False
         self.accept("escape", self.toggle_pause)
         self.accept("p", self.toggle_pause)
+        self.accept("enter", self._enter)
         self.game_time = 0.0                    # stands still while paused
         self.frames = 0
         self.task_mgr.add(self.tick, "tick")
+        if self.level_index is not None:
+            self._show_intro()
         yield 1.0
+
+    def _teardown(self):
+        """Take the room and everything on screen down, ready to build another."""
+        self.task_mgr.remove("tick")
+        for event in ("p", "h", "f2", "enter"):
+            self.ignore(event)
+        self.accept("escape", sys.exit)
+        self.sounds.stop()
+        self.card.destroy()
+        self.pause_menu.destroy()
+        self.guests.destroy()
+        self.effects.destroy()
+        self.orbit.ignore_all()
+        for button in self.hud_buttons:
+            button.destroy()
+        for node in (self.text, self.help, self.badge, self.buttons):
+            node.remove_node()
+        self.renderer.destroy()
 
     def _build_hud(self, extras):
         self.text = self.a2dTopLeft.attach_new_node("title")
         name = OnscreenText("Tamashii Diner", parent=self.text, pos=(0.09, -0.135), scale=0.078, fg=INK,
                             font=self.title_font, align=TextNode.A_left, mayChange=True)
-        OnscreenText("a restaurant for spirits", parent=self.text, pos=(0.093, -0.198), scale=0.038,
-                     fg=FADED, font=self.body_font, align=TextNode.A_left)
+        self.subtitle = OnscreenText("a restaurant for spirits", parent=self.text, pos=(0.093, -0.198),
+                                     scale=0.038, fg=FADED, font=self.body_font, align=TextNode.A_left,
+                                     mayChange=True)
         self._panel(self.text, 0.05, 0.13 + name.textNode.get_width() * 0.078, -0.235, -0.04, sort=-1)
 
         self.help = self.a2dBottomLeft.attach_new_node("help")
@@ -121,8 +158,9 @@ class LanternHouse(ShowBase):
                                     font=self.title_font, align=TextNode.A_center, mayChange=True)
 
         self.buttons = self.a2dTopRight.attach_new_node("buttons")
-        self._button(self.buttons, (-0.60, -0.335, -0.155, -0.05), "Pause", self.toggle_pause)
-        self._button(self.buttons, (-0.315, -0.05, -0.155, -0.05), "Exit", self.userExit)
+        self.hud_buttons = [
+            self._button(self.buttons, (-0.60, -0.335, -0.155, -0.05), "Pause", self.toggle_pause),
+            self._button(self.buttons, (-0.315, -0.05, -0.155, -0.05), "Exit", self.userExit)]
 
         self.accept("h", self.toggle_text)
         self.accept("f2", self.take_photo)
@@ -168,12 +206,86 @@ class LanternHouse(ShowBase):
         button.bind(DGG.EXIT, lambda event: face.clear_color_scale())
         return button
 
+    # ------------------------------------------------------------------ levels --
+    def _show_intro(self):
+        """Keep the doors shut and say what the level asks for."""
+        level, number = LEVELS[self.level_index], self.level_index + 1
+        self.state = "intro"
+        self._set_playing(False)
+        self.guests.clear()
+        self.guests.level = level               # so the goal shows while the doors are shut
+        self.subtitle.setText(f"Level {number}  ·  {level.name}")
+        where = "the little shop" if level.shop == "small" else "the grand restaurant"
+        self.card.show(f"Level {number}", level.kana,
+                       (f"{level.name}: {level.guests} guests are coming to {where}.",
+                        f"Earn {level.goal} coins to pass. Every dish pays 10.",
+                        "Serve them before their patience runs out."),
+                       (("Start", "はじめる", self._open_doors), ("Exit Game", "おわる", self.userExit)))
+
+    def _open_doors(self):
+        self.card.hide()
+        self.guests.begin(LEVELS[self.level_index])
+        self.state, self.finished_at = "playing", None
+        self._set_playing(True)
+
+    def _show_result(self):
+        """Every guest has gone: how did it go?"""
+        level, coins, number = LEVELS[self.level_index], self.guests.coins, self.level_index + 1
+        self.state = "result"
+        self._set_playing(False)
+        self.sounds.stop()
+        tally = f"{self.guests.served} guests served  ·  {self.guests.lost} left unfed"
+        leave = ("Exit Game", "おわる", self.userExit)
+        if coins < level.goal:
+            self.card.show("Not quite", "もう一度", (f"You earned {coins} of the {level.goal} coins needed.", tally),
+                           (("Try Again", "もういちど", self._show_intro), leave))
+            return
+        self.total += coins
+        if number < len(LEVELS):
+            onward = ("Next Level", "つぎへ", lambda: self._go_to(self.level_index + 1))
+            self.card.show(f"Level {number} complete!", "おめでとう", (f"You earned {coins} coins.", tally),
+                           (onward, leave))
+        else:
+            self.card.show("All levels complete!", "大成功",
+                           (f"You earned {coins} coins on the festival night.", tally,
+                            f"{self.total} coins over all three levels."),
+                           (("Play Again", "さいしょから", self._play_again), leave))
+
+    def _play_again(self):
+        self.total = 0
+        self._go_to(0)
+
+    def _go_to(self, index):
+        """Open level `index`, building the other shop first if it is played there."""
+        self.level_index = index
+        if self._shop_name() == self.shop:
+            self._show_intro()
+            return
+        self.loading_screen = LoadingScreen(self)       # covers the change of rooms
+        self._teardown()
+        self._steps = self._build()
+        self.task_mgr.add(self._load, "load")
+
     # ----------------------------------------------------------------- playing --
-    def toggle_pause(self):
-        self.paused = not self.paused
-        self.guests.enabled = self.orbit.enabled = not self.paused
+    def _set_playing(self, on):
+        """Let the player act on the room, or not."""
+        self.guests.enabled = self.orbit.enabled = on
         self.orbit.dragging = None
         self.guests.pressed.clear()
+
+    def _enter(self):
+        if self.card.visible:
+            self.card.primary()
+        elif not self.paused:
+            self.guests.summon()
+
+    def toggle_pause(self):
+        if self.state != "playing":
+            return
+        self.paused = not self.paused
+        self._set_playing(not self.paused)
+        if self.paused:
+            self.sounds.stop()
         self.pause_menu.show(self.paused)
 
     def toggle_text(self):
@@ -202,6 +314,11 @@ class LanternHouse(ShowBase):
         self.renderer.update(now, self.orbit.distance)
         if self.orbit.name != self.caption.getText():
             self.caption.setText(self.orbit.name)
+        if self.state == "playing" and self.guests.finished:
+            if self.finished_at is None:
+                self.finished_at = now
+            elif now - self.finished_at > 1.6:          # let the last coins float up
+                self._show_result()
         if self.options.shot and self.frames == 8:
             self.graphicsEngine.render_frame()
             target = Path(self.options.shot).resolve()

@@ -1,7 +1,8 @@
 """Chef Kitsu, the fox behind the sushi bar: the model and his work.
 
-He stands at one of two stations. When an order needs the other one he vanishes in
-a puff of smoke and reappears there. Sushi is chopped; drinks are shaken.
+He stands at one of three stations. When an order needs another one he vanishes in
+a puff of smoke and reappears there. Sushi is chopped, soup is ladled, drinks are
+shaken.
 """
 
 import numpy as np
@@ -10,8 +11,9 @@ from panda3d.core import NodePath
 from .mesh import Builder, rot_x, rot_y
 from .spirits import INK, _eyes, _front
 
-COOK_TIME = {"sushi": 2.4, "drink": 1.8}
+COOK_TIME = {"sushi": 2.4, "miso": 2.1, "drink": 1.8}
 WARP_TIME = 0.3
+CLINKS = (0.12, 0.5, 0.82, 1.2, 1.62)   # when the glasses chink while he makes a drink (seconds)
 FACING = 180.0                          # towards his customers (-y)
 SHOULDER = (0.2, 0.0, 1.38)
 PAW = (-0.025, 0.39, -0.17)             # from the right shoulder
@@ -143,6 +145,17 @@ def knife_model():
     return b
 
 
+def ladle_model():
+    """In the right paw while he serves soup."""
+    b = Builder(seed=36)
+    x, y, z = PAW
+    b.tube("walnut", [(x, y - 0.06, z + 0.07), (x, y + 0.02, z + 0.01), (x - 0.02, y + 0.085, z - 0.075)],
+           [0.012, 0.012, 0.01], segments=8)
+    b.sphere("metal", (x - 0.022, y + 0.092, z - 0.092), (0.042, 0.042, 0.028), (196, 124, 80), segments=16,
+             rings=8)
+    return b
+
+
 def shaker_model():
     """Held between both paws while he makes a drink."""
     b = Builder(seed=35)
@@ -153,10 +166,12 @@ def shaker_model():
 
 
 class Chef:
-    def __init__(self, stations, parent, build, poof):
-        """`build(builder, node)` puts a model on screen; `poof(point, size)` makes smoke."""
+    def __init__(self, stations, parent, build, poof, sound):
+        """`build(builder, node)` puts a model on screen; `poof(point, size)` makes smoke;
+        `sound(name)` plays an effect."""
         self.stations = stations                    # kind -> (x, y)
-        self.poof = poof
+        self.poof, self.sound = poof, sound
+        self.clinked = 0
         self.root = parent.attach_new_node("chef")
         build(body_model(), self.root)
         self.eyes = self.root.attach_new_node("eyes")
@@ -174,6 +189,9 @@ class Chef:
         self.knife = self.arms[1].attach_new_node("knife")
         build(knife_model(), self.knife)
         self.knife.hide()
+        self.ladle = self.arms[1].attach_new_node("ladle")
+        build(ladle_model(), self.ladle)
+        self.ladle.hide()
         self.shaker = self.root.attach_new_node("shaker")
         build(shaker_model(), self.shaker)
         self.shaker.hide()
@@ -202,6 +220,7 @@ class Chef:
         """Make one `kind`, teleporting to its station first if need be."""
         self.kind = kind
         self.since = now
+        self.clinked = 0
         if kind == self.at:
             self.state = "cooking"
         else:
@@ -211,6 +230,12 @@ class Chef:
     def stop(self):
         self.state, self.kind = "idle", None
         self._rest()
+
+    def reset(self):
+        """Back at the sushi board with nothing to do."""
+        self.stop()
+        self.at, self.arrived = "sushi", -10.0
+        self.root.set_pos(*self.stations[self.at], 0.0)
 
     def _middle(self):
         x, y = self.stations[self.at]
@@ -257,19 +282,24 @@ class Chef:
 
     def _rest(self):
         self.knife.hide()
+        self.ladle.hide()
         self.shaker.hide()
         for arm in self.arms.values():
             arm.set_hpr(0.0, 0.0, 0.0)
 
     def _cook(self, age):
+        for tool, kind in ((self.knife, "sushi"), (self.ladle, "miso"), (self.shaker, "drink")):
+            tool.show() if self.kind == kind else tool.hide()
         if self.kind == "sushi":                    # quick strokes with the knife, a steadying left paw
-            self.shaker.hide()
-            self.knife.show()
             self.arms[1].set_hpr(8.0, 17.0 * max(0.0, np.sin(age * 15.0)), 0.0)
             self.arms[-1].set_hpr(-13.0, 3.0 * np.sin(age * 7.5), 0.0)
+        elif self.kind == "miso":                   # round and round the pot with the ladle
+            self.arms[1].set_hpr(20.0 + 9.0 * np.cos(age * 7.0), 17.0 + 5.0 * np.sin(age * 7.0), 0.0)
+            self.arms[-1].set_hpr(-16.0, 8.0, 0.0)
         else:                                       # both paws round the shaker
-            self.knife.hide()
-            self.shaker.show()
+            while self.clinked < len(CLINKS) and age >= CLINKS[self.clinked]:
+                self.sound(f"clink{self.clinked % 3}")
+                self.clinked += 1
             pitch = 20.0 + 9.0 * np.sin(age * 21.0)
             for side, arm in self.arms.items():
                 arm.set_hpr(23.0 * side, pitch, 0.0)

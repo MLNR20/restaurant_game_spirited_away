@@ -1,11 +1,14 @@
 """The game: guests, the chef's orders, serving and money.
 
 Ring for a guest (the button, the bell by the door, or G). It pops up on the
-welcome ring, vanishes in a puff of smoke, lands in a free seat and orders sushi
-or a drink, shown in a thought cloud. Chef Kitsu makes it, and it poofs onto the
+welcome ring, vanishes in a puff of smoke, lands in a free seat and orders sushi,
+miso soup or a drink, shown in a thought cloud. Chef Kitsu makes it, and it poofs onto the
 counter with a white outline. Click the dish (the outline turns green), then
 click the guest who wants it: the food poofs to their place, they pay, eat and
 go home happy.
+
+In a level the guests also come in by themselves, and one kept waiting too long
+leaves without paying.
 """
 
 import numpy as np
@@ -32,8 +35,10 @@ OUTLINE_PICKED = LColor(0.015, 1.15, 0.07, 1.0)
 INK = (0.20, 0.13, 0.09, 1.0)
 FADED = (0.17, 0.11, 0.075, 1.0)
 ADD = ColorBlendAttrib.make(ColorBlendAttrib.M_add, ColorBlendAttrib.O_incoming_alpha, ColorBlendAttrib.O_one)
-WANTS = {"sushi": "sushi", "drink": "a drink"}
-PRICES = {"sushi": 10, "drink": 10}
+MENU = ("sushi", "miso", "drink")
+WANTS = {"sushi": "sushi", "miso": "miso soup", "drink": "a drink"}
+NAMES = {"sushi": "sushi", "miso": "miso soup", "drink": "drink"}
+PRICES = {"sushi": 10, "miso": 10, "drink": 10}
 
 
 def ease_out_back(k):
@@ -94,6 +99,18 @@ def cloud_picture(order, picked, leaning=False):
         draw.ellipse(box(123, 58, 181, 116), fill=heart)
         draw.polygon([(x * s, y * s) for x, y in ((80, 102), (176, 102), (128, 158))], fill=heart)
         draw.ellipse(box(89, 70, 108, 85), fill=(255, 190, 196, 255))
+    elif order == "miso":
+        for x in (106, 130, 154):                   # steam
+            points = [(x + 7 * np.sin(t * 2 * np.pi), 88 - 38 * t) for t in np.linspace(0, 1, 12)]
+            draw.line([(px * s, py * s) for px, py in points], fill=(176, 150, 130, 255), width=5 * s)
+        draw.pieslice(box(66, 44, 190, 160), 0, 180, fill=(122, 30, 22, 255))       # the bowl
+        draw.ellipse(box(66, 88, 190, 118), fill=(176, 40, 30, 255), outline=(240, 198, 110, 255), width=3 * s)
+        draw.ellipse(box(75, 93, 181, 114), fill=(218, 156, 70, 255))
+        for x, y in ((98, 99), (130, 103), (152, 97)):
+            draw.rounded_rectangle(box(x, y, x + 13, y + 10), radius=2 * s, fill=(252, 246, 226, 255))
+        for x, y in ((118, 97), (143, 108), (88, 105)):
+            draw.ellipse(box(x, y, x + 9, y + 6), outline=(96, 150, 56, 255), width=2 * s)
+        draw.rounded_rectangle(box(106, 154, 150, 165), radius=4 * s, fill=(122, 30, 22, 255))
     elif order == "sushi":
         draw.rounded_rectangle(box(66, 112, 196, 128), radius=6 * s, fill=(168, 118, 76, 255))
         for x, topping, stripe in ((99, (240, 118, 62, 255), (255, 200, 166, 255)),
@@ -135,7 +152,7 @@ class Guest:
         self.spirit, self.node, self.seat, self.born, self.phase = spirit, node, seat, born, phase
         self.eyes = node.find("eyes")
         self.landed = False
-        self.order = None               # "sushi" or "drink"
+        self.order = None               # "sushi", "miso" or "drink"
         self.ordered_at = 0.0
         self.served_at = None           # when the food arrived
         self.meal = self.cloud = None
@@ -162,9 +179,9 @@ class Particle:
 
 
 class Guests(DirectObject):
-    def __init__(self, base, renderer, extras, title_font, body_font, panel):
+    def __init__(self, base, renderer, extras, title_font, body_font, panel, sounds):
         super().__init__()
-        self.base, self.renderer = base, renderer
+        self.base, self.renderer, self.sounds = base, renderer, sounds
         self.seats = extras["seats"]            # (x, y, z, yaw)
         self.places = extras["places"]          # (x, y, z) where each seat's food is set down
         self.stools = extras["stools"]          # seats that face the counter
@@ -187,6 +204,9 @@ class Guests(DirectObject):
         self.first_deal = True
         self.rung_at = -100.0
         self.pressed = {}
+        self.level = None                       # the Level being played; None is free play
+        self.arrived = self.lost = 0            # guests who came, and those who left unfed
+        self.next_arrival = 0.0
 
         self.root = base.render.attach_new_node("guests")
         self.root.hide(MASK_SUN | MASK_LAMP)
@@ -198,23 +218,71 @@ class Guests(DirectObject):
         self.spirits = [design() for design in spirits.DESIGNS]
         self.prototypes = {spirit.name: self._spirit_model(spirit) for spirit in self.spirits}
         self.dish_models = {"sushi": [self._dish_model(dishes.sushi())],
+                            "miso": [self._dish_model(dishes.miso())],
                             "drink": [self._dish_model(dishes.drink(c)) for c in dishes.DRINK_COLOURS]}
         keys = [(order, picked, leaning) for order in WANTS for picked in (False, True) for leaning in (False, True)]
         keys += [("happy", False, leaning) for leaning in (False, True)]
         self.cloud_textures = {key: make_texture("cloud", np.asarray(cloud_picture(*key))[::-1].copy())
                                for key in keys}
         self.chef = Chef(extras["stations"], self.root, self._build,
-                         lambda point, size: self._poof(point, (1.0, 0.62, 0.25), size))
+                         lambda point, size: self._poof(point, (1.0, 0.62, 0.25), size), sounds.play)
 
         self.welcome_ring = self._ring()
         self.welcome_ring.set_pos(self.door[0], self.door[1], self.door[2] + 0.015)
         self._setup_hud(title_font, body_font, panel)
 
         self.accept("g", self.summon)
-        self.accept("enter", self.summon)
         for button in ("mouse1", "mouse3"):
             self.accept(button, self._press, [button])
             self.accept(button + "-up", self._release, [button])
+
+    # --------------------------------------------------------------- levels --
+    def clear(self):
+        """Empty the room and the till."""
+        for guest in self.guests:
+            for node in (guest.node, guest.meal, guest.cloud):
+                if node is not None:
+                    node.remove_node()
+        for thing in self.items + self.particles:
+            thing.node.remove_node()
+        for node, _, _ in self.floaters:
+            node.remove_node()
+        self.guests, self.items, self.particles, self.floaters = [], [], [], []
+        self.taken, self.used, self.pressed = {}, {}, {}
+        self.picked = None
+        self.coins = self.served = self.arrived = self.lost = 0
+        self.paid_at = -100.0
+        self.chef.reset()
+        self.toast.hide()
+        self.toast_until = 0.0
+        self.progress.hide()
+
+    def begin(self, level):
+        """Open the doors for a level's guests."""
+        self.clear()
+        self.level = level
+        self.next_arrival = self.now + 1.5
+
+    @property
+    def finished(self):
+        """Every guest of the level has come and gone."""
+        return self.level is not None and self.arrived >= self.level.guests and not self.guests
+
+    def _arrivals(self):
+        """In a level, guests come in by themselves."""
+        level = self.level
+        if level is None or not self.enabled or self.arrived >= level.guests or len(self.taken) >= len(self.seats):
+            return
+        if not self.guests:                         # an empty room: don't keep the player waiting
+            self.next_arrival = min(self.next_arrival, self.now + 2.0)
+        if self.now >= self.next_arrival:
+            self.summon()
+
+    def destroy(self):
+        self.ignore_all()
+        self.button.destroy()
+        for node in (self.root, self.hud, self.button_card, self.wallet, self.toast_holder):
+            node.remove_node()
 
     # --------------------------------------------------------------- models --
     def _build(self, builder, parent):
@@ -321,6 +389,26 @@ class Guests(DirectObject):
         face.set_transparency(TransparencyAttrib.M_alpha)
         return node
 
+    def _patience_bar(self, cloud, leaning):
+        """A thin bar over a thought cloud that runs down while the guest waits."""
+        holder = cloud.attach_new_node("patience")
+        holder.set_pos(0.14 * (0.5 - (208 / 256 if leaning else 0.5)), 0, 0.132)
+        for name, frame, sort in (("back", (-0.048, 0.048, -0.01, 0.01), 0), ("fill", (0.0, 0.086, -0.005, 0.005), 1)):
+            card = CardMaker(name)
+            card.set_frame(*frame)
+            bar = holder.attach_new_node(card.generate(), sort)
+            bar.set_name(name)
+            bar.set_color(0.16, 0.09, 0.05, 0.86)
+            bar.set_transparency(TransparencyAttrib.M_alpha)
+        holder.find("fill").set_x(-0.043)
+
+    def _show_patience(self, guest):
+        left = max(0.0, 1.0 - (self.now - guest.ordered_at) / self.level.patience)
+        colour = (0.5, 0.84, 0.3) if left > 0.5 else (1.0, 0.72, 0.18) if left > 0.25 else (0.95, 0.25, 0.16)
+        fill = guest.cloud.find("patience/fill")
+        fill.set_sx(max(0.02, left))
+        fill.set_color(*colour, 1.0)
+
     def _refresh_clouds(self):
         """A green rim on the clouds of everyone who wants the dish in hand."""
         for guest in self.guests:
@@ -332,8 +420,11 @@ class Guests(DirectObject):
 
     # --------------------------------------------------------------- guests --
     def summon(self):
-        """Call one guest in at the door. Returns it, or None if the house is full."""
+        """Call one guest in at the door. Returns it, or None if nobody can come."""
         if not self.enabled:
+            return None
+        if self.level is not None and self.arrived >= self.level.guests:
+            self._say("That was the last guest tonight.")
             return None
         free = [i for i in range(len(self.seats)) if i not in self.taken]
         self.rung_at = self.now
@@ -355,6 +446,9 @@ class Guests(DirectObject):
         guest = Guest(spirit, node, seat, self.now, self.rng.uniform(0, 6.28))
         self.taken[seat] = guest
         self.guests.append(guest)
+        self.arrived += 1
+        if self.level is not None:
+            self.next_arrival = self.now + self.level.every
         self._poof(self.door, spirit.accent, 0.6, smoke=False)
         return guest
 
@@ -381,6 +475,7 @@ class Guests(DirectObject):
             guest.cloud.remove_node()
             guest.cloud = None
         guest.leaving = self.now
+        self.lost += guest.served_at is None
         if guest.order and guest.served_at is None:
             self._clear_surplus(guest.order)
 
@@ -438,11 +533,17 @@ class Guests(DirectObject):
             self._place_order(guest)
         if guest.served_at is not None:
             self._eat(guest)
+        elif self.level is not None and guest.order and self.now - guest.ordered_at > self.level.patience:
+            name = guest.spirit.name
+            self.send_home(guest)
+            self._say(f"{name} got tired of waiting and left.")
 
     def _place_order(self, guest):
-        guest.order = "sushi" if self.rng.random() < 0.5 else "drink"
+        guest.order = MENU[int(self.rng.integers(len(MENU)))]
         guest.ordered_at = guest.popped_at = self.now
         guest.cloud = self._cloud(guest.order, guest.seat in self.stools)
+        if self.level is not None:
+            self._patience_bar(guest.cloud, guest.seat in self.stools)
         self._refresh_clouds()
         self._say(f"{guest.spirit.name} the {guest.spirit.kind} would like {WANTS[guest.order]}.")
 
@@ -515,7 +616,7 @@ class Guests(DirectObject):
         self.used[item.slot] = item
         self._poof((x, y, z + 0.1), (1.0, 0.85, 0.5), 0.5)
         hint = " Click it, then the guest." if not self.served else ""
-        self._say(f"Chef Kitsu: {'sushi' if kind == 'sushi' else 'your drink'} is up!{hint}")
+        self._say(f"Chef Kitsu: {NAMES[kind]} is up!{hint}")
 
     def _take_off_counter(self, item):
         self.items.remove(item)
@@ -557,7 +658,7 @@ class Guests(DirectObject):
             if any(i.kind == guest.order for i in self.items):
                 self._say(f"{name} would like {WANTS[guest.order]}: click it on the counter first.")
             else:
-                self._say(f"Chef Kitsu is still making {name}'s {guest.order}.")
+                self._say(f"Chef Kitsu is still making {name}'s {NAMES[guest.order]}.")
             return False
         if item.kind != guest.order:
             self._say(f"{name} asked for {WANTS[guest.order]}, not {WANTS[item.kind]}.")
@@ -581,8 +682,12 @@ class Guests(DirectObject):
         self._float_coins(guest, price)
         guest.popped_at = self.now
         guest.cloud.find("face").set_texture(self.cloud_textures["happy", False, guest.seat in self.stools], 1)
+        bar = guest.cloud.find("patience")
+        if not bar.is_empty():
+            bar.remove_node()
         self._refresh_clouds()
-        self._say(f"{name} pays {price} coins. Thank you!")
+        reached = self.level is not None and self.coins - price < self.level.goal <= self.coins
+        self._say(f"{name} pays {price} coins. " + ("That's tonight's goal!" if reached else "Thank you!"))
         return True
 
     def _float_coins(self, guest, amount):
@@ -683,8 +788,12 @@ class Guests(DirectObject):
             self.pick(item[1])
         elif guest:
             self.serve(guest[1])
-        elif self.door_at(mouse):
-            self.summon()
+        else:
+            at = self.door_at(mouse)
+            if at == "bell":
+                self.sounds.play("bell")        # it rings even when there is no seat free
+            if at:
+                self.summon()
 
     def _press(self, button):
         watcher = self.base.mouseWatcherNode
@@ -778,6 +887,7 @@ class Guests(DirectObject):
     def update(self, now, dt):
         self.now = now
         self.root.set_shader_input("outline_width", max(2.0, self.base.win.get_y_size() / 330.0))
+        self._arrivals()
         for guest in list(self.guests):
             self._animate(guest, dt)
         self._run_kitchen()
@@ -791,15 +901,21 @@ class Guests(DirectObject):
         self._update_hud()
 
     def _update_hud(self):
-        taken = len(self.taken)
-        line = ("Every seat is taken" if taken == len(self.seats)
-                else f"press G  ·  {taken} of {len(self.seats)} seats taken")
+        taken, level = len(self.taken), self.level
+        if level is None:
+            line = ("Every seat is taken" if taken == len(self.seats)
+                    else f"press G  ·  {taken} of {len(self.seats)} seats taken")
+            tally = f"coins  ·  {self.served} served"
+        else:
+            left = level.guests - self.arrived
+            line = f"press G  ·  {left} more to come" if left else "The last guest is here"
+            tally = f"goal {level.goal}  ·  {self.served} served"
         if line != self.seat_line.getText():
             self.seat_line.setText(line)
-
+        if tally != self.tally_text.getText():
+            self.tally_text.setText(tally)
         if str(self.coins) != self.coin_text.getText():
             self.coin_text.setText(str(self.coins))
-            self.tally_text.setText(f"coins  ·  {self.served} served")
         self.coin_text.setScale(0.085 * (1.0 + 0.3 * np.exp(-7.0 * max(0.0, self.now - self.paid_at))))
 
         if self.toast_until:
@@ -821,6 +937,8 @@ class Guests(DirectObject):
                 guest.cloud.hide()
                 continue
             guest.cloud.show()
+            if self.level is not None and guest.served_at is None:
+                self._show_patience(guest)
             guest.cloud.reparent_to(self.hud, depth)
             guest.cloud.set_pos(self._on_screen(spot))
             away = (Point3(x, y, z) - camera).length()

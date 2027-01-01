@@ -104,6 +104,7 @@ class Renderer:
         self.water_shader = make_shader("scene.vert", "water.frag", lit=True)
         self.textures = self._load_textures(builder, painted)
 
+        self.cameras = []
         self._setup_reflection()
         self.root = base.render.attach_new_node("restaurant")
         for (material, casts), group in builder.groups.items():
@@ -185,6 +186,7 @@ class Renderer:
         state.set_shader_input("reflection_tex", black, priority=10)
         camera.set_initial_state(state.get_state())
         self.mirror_camera = base.render.attach_new_node(camera)
+        self.cameras.append(self.mirror_camera)
         buffer.make_display_region().set_camera(self.mirror_camera)
         self.mirror_buffer = buffer
 
@@ -249,7 +251,9 @@ class Renderer:
         for key, value in inputs.items():
             state.set_shader_input(key, value)
         camera.set_initial_state(state.get_state())
-        return self.base.render.attach_new_node(camera)
+        node = self.base.render.attach_new_node(camera)
+        self.cameras.append(node)
+        return node
 
     def _setup_sun(self):
         centre = Point3(-0.5, -0.4, 0.8)
@@ -406,6 +410,15 @@ class Renderer:
         self.exposure, self.bloom = 1.0, 0.16
         for buffer in self.manager.buffers:
             buffer.set_clear_color(LColor(0, 0, 0, 0))
+
+    def destroy(self):
+        """Give back the buffers, cameras and models, so that another room can be built."""
+        self.manager.ignore_all()
+        self.manager.cleanup()
+        for buffer in (self.mirror_buffer, self.sun_buffer, self.atlas_buffer):
+            self.base.graphicsEngine.remove_window(buffer)
+        for node in self.cameras + [self.root]:
+            node.remove_node()
 
     # ---------------------------------------------------------------- frame --
     def update(self, time, focus_distance=None):

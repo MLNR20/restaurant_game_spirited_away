@@ -32,7 +32,7 @@ VIEWS = {
     "Garden": dict(target=(1.9, -2.0, 0.2), yaw=36.0, pitch=38.0, distance=21.0),
 }
 
-TABLES = ((3.0, 1.45), (5.25, -0.15), (2.3, -0.55))
+TABLES = ((2.75, 1.70), (5.05, 0.05), (2.3, -0.22))    # red, blue, green
 
 
 def shell(b):
@@ -93,7 +93,7 @@ def side_wall(b, extras):
 
 
 def sushi_bar(b, extras):
-    """The counter, the kitchen behind it and the chef's two stations."""
+    """The counter, the kitchen behind it and the chef's three stations."""
     rng = b.rng
     x0, x1, top = 0.35, 5.85, 1.13
     slab(b, "walnut", x0, x1, 3.37, 3.87, 0.0, 1.05, (180, 150, 135), bevel=0.02)
@@ -107,18 +107,22 @@ def sushi_bar(b, extras):
     for x in (x0 - 0.08, x1 + 0.08):
         slab(b, "walnut", x - 0.075, x + 0.075, 3.50, 3.65, 0.0, 3.2, bevel=0.022)
     slab(b, "walnut", x0 - 0.3, x1 + 0.3, 3.49, 3.66, 3.12, 3.30, bevel=0.025)
-    noren_curtain(b, "x", 3.50, 2.35, 3.4, 3.10, 0.52, 3, "cloth_sheet", (146, 46, 34))
-    for x in (0.38, 2.05, 5.4):
+    # The curtain and lanterns hang between the chef's three stations, never in front of him
+    noren_curtain(b, "x", 3.50, 4.5, 5.42, 3.10, 0.52, 3, "cloth_sheet", (146, 46, 34))
+    for x in (0.38, 1.75, 5.72):
         props.chochin(b, x, 3.55, 2.68, radius=0.2, height=0.48, hang_from=3.14, intensity=1.15)
     maneki_neko(b, 0.45, 3.62, top)
-    for x in (0.95, 3.48, 5.86):
+    for x in (0.95, 3.72, 5.86):
         props.candle_lamp(b, x, 3.90, top)
 
-    for kind, x, waiting in (("sushi", 1.7, (1.95, 2.4, 1.5, 2.85)),
-                             ("drink", 4.5, (4.65, 5.1, 4.2, 5.55))):
+    for kind, x, waiting in (("sushi", 1.7, (1.7, 2.15, 1.25)),
+                             ("miso", 3.1, (3.05, 2.6, 3.5)),
+                             ("drink", 4.5, (4.85, 4.4, 5.3, 3.95))):
         chef_station(b, kind, x, top=top)
         extras["stations"][kind] = (x, 4.36)
         extras["counter"][kind] = [(at, 3.37, top) for at in waiting]
+        if kind == "miso":
+            extras["steam"].append((x, 3.85, top + 0.25))
 
     # Back bench with cupboard doors, stove and copper hood
     slab(b, "walnut", -0.45, 6.75, 5.32, 6.0, 0.0, 0.90, (185, 155, 138), bevel=0.02)
@@ -200,7 +204,7 @@ def sushi_bar(b, extras):
 
 
 def dining(b, extras):
-    """Three tables for two, their rugs and the lamps above them."""
+    """Three tables for two and their rugs."""
     mats = ((96, 40, 36), (52, 66, 96), (80, 96, 70))
     cushions = ((156, 58, 44), (54, 72, 106), (172, 126, 54))
     top = 0.783
@@ -227,10 +231,9 @@ def dining(b, extras):
         slab(b, "fabric", x - w / 2, x + w / 2, y - d / 2, y + d / 2, 0.0, 0.008 + 0.001 * (x > 4), colour,
              bevel=0.003, grain=False)
 
-    # No lamp is hung over the first table: it would hide the chef's drink station
-    b.light((3.0, 1.45, 2.9), WARM, 3.4, 5.5, shadow=True)
-    props.pendant(b, 5.25, -0.15, 2.85, radius=0.30, intensity=3.2, reach=5.0)
-    props.pendant(b, 2.3, -0.55, 2.85, radius=0.30, intensity=3.2, reach=5.0)
+    # No lamps hang over the tables, as they hid the guests: bare lights keep them lit
+    for (x, y), power, reach in zip(TABLES, (3.4, 3.2, 3.2), (5.5, 5.0, 5.0)):
+        b.light((x, y, 2.9), WARM, power, reach, shadow=True)
     props.andon(b, 0.15, -1.2, 0.0, 0.28, 0.56, 0.9, radius=2.6)
     props.andon(b, 4.1, 2.6, 0.0, 0.26, 0.52, 0.8, radius=2.4)
 

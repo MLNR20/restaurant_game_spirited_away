@@ -1,4 +1,4 @@
-"""The title screen over a rainy-night picture of the diner, the loading screen and the pause menu."""
+"""The title screen over a rainy-night picture of the diner, the loading screen and the menus in the game."""
 
 import json
 import time
@@ -247,8 +247,8 @@ class PauseMenu:
     def __init__(self, base, on_resume, on_exit):
         self.root = base.aspect2d.attach_new_node("pause", 60)     # over everything else on screen
         # A sheet that takes the clicks, so nothing underneath can be pressed.
-        DirectFrame(parent=self.root, frameSize=(-4, 4, -2, 2), frameColor=(0.035, 0.02, 0.03, 0.66),
-                    state=DGG.NORMAL, sortOrder=0)
+        shade = DirectFrame(parent=self.root, frameSize=(-4, 4, -2, 2), frameColor=(0.035, 0.02, 0.03, 0.66),
+                            state=DGG.NORMAL, sortOrder=0)
         menu = self.root.attach_new_node("menu", 1)
         japanese = font(JAPANESE, 62)
         for words, face, height in (("Paused", font(SERIF, 128), 0.34),) + (
@@ -256,12 +256,69 @@ class PauseMenu:
             image, _ = lettering(words, face, CREAM)
             wide, tall = image.width / (2 * PX), image.height / (2 * PX)
             card(menu, texture_of("paused", image), -wide / 2, wide / 2, height - tall / 2, height + tall / 2)
-        picture_button(menu, "Resume", "つづける", 0.0, -0.03, on_resume)
-        picture_button(menu, "Exit Game", "おわる", 0.0, -0.27, on_exit)
+        self.widgets = [shade, picture_button(menu, "Resume", "つづける", 0.0, -0.03, on_resume),
+                        picture_button(menu, "Exit Game", "おわる", 0.0, -0.27, on_exit)]
         self.root.hide()
 
     def show(self, visible):
         self.root.show() if visible else self.root.hide()
+
+    def destroy(self):
+        for widget in self.widgets:
+            widget.destroy()
+        self.root.remove_node()
+
+
+class LevelCard:
+    """The room dimmed behind what a level asks for, or how it went."""
+
+    def __init__(self, base):
+        self.base = base
+        self.root = base.aspect2d.attach_new_node("level-card", 55)
+        # Like the pause menu, a sheet that takes the clicks
+        self.shade = DirectFrame(parent=self.root, frameSize=(-4, 4, -2, 2), frameColor=(0.035, 0.02, 0.03, 0.58),
+                                 state=DGG.NORMAL, sortOrder=0)
+        self.body = None
+        self.buttons = []
+        self.primary = None                             # what the Enter key does
+        self.root.hide()
+
+    def show(self, heading, kana, lines, buttons):
+        """`buttons` are (label, kana, command); Enter presses the first."""
+        self.hide()
+        self.body = self.root.attach_new_node("body", 1)
+        for words, names, size, height in ((heading, SERIF, 112, 0.45), (kana, JAPANESE, 54, 0.28)):
+            face = font(names, size)
+            if face:
+                image, _ = lettering(words, face, CREAM)
+                wide, tall = image.width / (2 * PX), image.height / (2 * PX)
+                card(self.body, texture_of("level-words", image), -wide / 2, wide / 2, height - tall / 2,
+                     height + tall / 2)
+        for row, words in enumerate(lines):
+            OnscreenText(words, parent=self.body, pos=(0, 0.14 - row * 0.072), scale=0.047,
+                         fg=(1.0, 0.93, 0.82, 1.0), font=self.base.body_font, align=TextNode.A_center)
+        self.buttons = [picture_button(self.body, label, small, 0.0, -0.2 - row * 0.235, command)
+                        for row, (label, small, command) in enumerate(buttons)]
+        self.primary = buttons[0][2]
+        self.root.show()
+
+    def hide(self):
+        for button in self.buttons:
+            button.destroy()
+        self.buttons = []
+        if self.body is not None:
+            self.body.remove_node()
+            self.body = None
+        self.root.hide()
+
+    @property
+    def visible(self):
+        return not self.root.is_hidden()
+
+    def destroy(self):
+        self.hide()
+        self.shade.destroy()
+        self.root.remove_node()
 
 
 class LoadingScreen:

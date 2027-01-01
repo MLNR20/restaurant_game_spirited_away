@@ -39,6 +39,9 @@ class Effects:
         self.leaves = self._make_leaves(extras["leaves"]) if extras["leaves"] else []
         self.update(0.0)
 
+    def destroy(self):
+        self.root.remove_node()
+
     def _sprite(self, glow=False):
         node = self.root.attach_new_node(self._card.generate())
         node.set_shader(self._sprite_shader)
